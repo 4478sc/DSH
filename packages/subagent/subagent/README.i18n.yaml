@@ -23,6 +23,9 @@
 /deepseek-ai-dsh-subagent/use-this-package/delegation-settings:
   en: 86c982223fab1a3a
   zh: 3d220d8ed84eab9a
+/deepseek-ai-dsh-subagent/use-this-package/child-write-approval-forwarding:
+  en: cfca9d01e4d6f97d
+  zh: b856f14ca796de89
 /deepseek-ai-dsh-subagent/use-this-package/activation-capacity:
   en: 4b40bd380bea81ce
   zh: 896a584190981168
@@ -48,8 +51,8 @@
   en: e6f77fc75a73b0ab
   zh: 7133698a3923e192
 /deepseek-ai-dsh-subagent/understand-the-implementation/source-map:
-  en: 5923a61c09d9ae04
-  zh: 15202a92872a11e9
+  en: 2450f3dffde30f30
+  zh: ca3ccb3bf3a99503
 /deepseek-ai-dsh-subagent/understand-the-implementation/provider-preparation-and-structured-output:
   en: 61cddba23f4e7d1c
   zh: 052c8331a747403f
@@ -110,9 +113,21 @@
 /deepseek-ai-dsh-subagent/model-experience/child-delegation-scope-statement/kv-cache-effect:
   en: 59e848fca82a46fb
   zh: fcd6a8a2bb58609f
+/deepseek-ai-dsh-subagent/model-experience/forwarded-child-write-approval:
+  en: 524553ed106c3005
+  zh: 8edee14e715d3f36
+/deepseek-ai-dsh-subagent/model-experience/forwarded-child-write-approval/what-the-model-sees:
+  en: 8d4dd6d74cb62e9b
+  zh: ed27f7ac324f47d1
+/deepseek-ai-dsh-subagent/model-experience/forwarded-child-write-approval/token-effect:
+  en: 8019dd91f1d1255d
+  zh: c7ab465f8dd3f97f
+/deepseek-ai-dsh-subagent/model-experience/forwarded-child-write-approval/kv-cache-effect:
+  en: e4ba49b3a7764144
+  zh: 3594654602d8d495
 /deepseek-ai-dsh-subagent/known-limitations-and-deferred-work:
-  en: fb3ae9c914da17ff
-  zh: 18d2fe7caadc9c70
+  en: f2248e1eb32ae68f
+  zh: 32266b19f903ae85
 /deepseek-ai-dsh-subagent/known-limitations-and-deferred-work/dev-note:
   en: 25cc0909348666bb
   zh: 95517f12de100049
