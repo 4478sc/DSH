@@ -1,0 +1,64 @@
+name: Live Share timeout diagnostic (temporary)
+
+on:
+  push:
+    branches:
+      - tmp/liveshare-diag
+
+permissions:
+  contents: read
+
+jobs:
+  diag:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      DSH_COVERAGE_TEST_TIMEOUT_MS: '90000'
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - name: Use runner-owned temporary storage
+        run: echo "TMPDIR=${{ runner.temp }}" >> "$GITHUB_ENV"
+      - uses: pnpm/action-setup@v5.0.0
+      - uses: actions/setup-node@v7.0.0
+        with:
+          node-version: 24.9
+      - run: pnpm install --frozen-lockfile
+      - run: bash scripts/prepare-ci-bubblewrap.sh
+      - run: pnpm run build:native-system
+      - name: Record Linux environment
+        run: |
+          uname -a
+          echo "ImageOS=$ImageOS"
+          echo "ImageVersion=$ImageVersion"
+          node -v
+          pnpm -v
+          nproc
+          free -h
+          cat /sys/fs/cgroup/cpu.max 2>/dev/null || true
+          ulimit -n
+      - name: Run the Relay-horizon test alone
+        if: always()
+        run: |
+          set -o pipefail
+          pnpm exec vitest run packages/experimental/liveshare/tests/owner-credential-horizon.host.spec.ts -t "adopts the horizon the Relay reports for a claim past the signed expiry" --reporter=verbose 2>&1 | tee test1-alone.log
+      - name: Run the capability-probe test alone
+        if: always()
+        run: |
+          set -o pipefail
+          pnpm exec vitest run packages/experimental/liveshare/tests/owner-credential-horizon.host.spec.ts -t "adopts the horizon the capability probe reports when no share reaches a claim" --reporter=verbose 2>&1 | tee test2-alone.log
+      - name: Run both timeout cases together
+        if: always()
+        run: |
+          set -o pipefail
+          pnpm exec vitest run packages/experimental/liveshare/tests/owner-credential-horizon.host.spec.ts -t "adopts the horizon" --reporter=verbose 2>&1 | tee both.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: liveshare-diag
+          if-no-files-found: warn
+          path: |
+            test1-alone.log
+            test2-alone.log
+            both.log

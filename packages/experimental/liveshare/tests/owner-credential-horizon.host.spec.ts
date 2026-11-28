@@ -22,6 +22,9 @@ const PAST = new Date(START).toISOString()
 const LIVE = new Date(START + 30 * 24 * 60 * 60_000).toISOString()
 const STORED_TOKEN = 'stored-payload.stored-signature'
 
+/** Temporary progress marker for the hosted timeout diagnosis. */
+const diag = (phase: string): void => { console.error(`[liveshare-diag] ${phase}`) }
+
 /**
  * Read the horizon a stored owner credential file records.
  * @param file - Credential file the fixture wrote.
@@ -76,12 +79,14 @@ async function relayStandIn(options: {
     res.writeHead(404, { 'content-type': 'application/json' })
     res.end('{"error":"not-found"}')
   })
+  diag('relay:listen:start')
   await new Promise<void>((resolve) => { server.listen(0, '127.0.0.1', resolve) })
+  diag('relay:listen:ready')
   const { port } = server.address() as AddressInfo
   return {
     relayUrl: `http://127.0.0.1:${String(port)}`,
     claims,
-    close: async () => { await new Promise<void>((resolve) => { server.close(() => { resolve() }) }) },
+    close: async () => { diag('relay:close:start'); await new Promise<void>((resolve) => { server.close(() => { resolve() }) }); diag('relay:close:done') },
   }
 }
 
@@ -135,7 +140,9 @@ async function host(options: {
       },
     },
   })
+  diag('host:apply:start')
   const stop = await apply(ctx, { ownerStateFile, ownerCredentialFile })
+  diag('host:apply:ready')
   onTestFinished(async () => { await stop(); await ctx.fiber.dispose() })
   return {
     ownerCredentialFile,
@@ -149,11 +156,15 @@ async function host(options: {
 
 describe('owner host credential horizon', () => {
   it('adopts the horizon the Relay reports for a claim past the signed expiry', async () => {
+    diag('test1:start')
     const relay = await relayStandIn({ claim: { body: { claimed: true, ownerCredentialExpiresAt: LIVE } } })
     onTestFinished(relay.close)
     const fixture = await host({ relayUrl: relay.relayUrl, expiresAt: PAST, shares: true })
+    diag('test1:host:ready')
 
+    diag('test1:poll:start')
     await expect.poll(async () => (await fixture.identity()).state).toBe('verified')
+    diag('test1:poll:done')
     expect(await fixture.identity()).toMatchObject({ state: 'verified', expiresAt: LIVE })
     // The host presented the token it held even though its own expiry read had passed: the Relay is
     // the only party that can say whether the login behind it is still renewed.
@@ -167,14 +178,18 @@ describe('owner host credential horizon', () => {
   })
 
   it('adopts the horizon the capability probe reports when no share reaches a claim', async () => {
+    diag('test2:start')
     const relay = await relayStandIn({
       claim: { body: { claimed: true } },
       probe: { body: { supported: true, ownerCredentialExpiresAt: LIVE } },
     })
     onTestFinished(relay.close)
     const fixture = await host({ relayUrl: relay.relayUrl, expiresAt: PAST, shares: false })
+    diag('test2:host:ready')
 
+    diag('test2:poll:start')
     await expect.poll(async () => (await fixture.identity()).state).toBe('verified')
+    diag('test2:poll:done')
     expect(relay.claims).toEqual([])
     expect(storedHorizon(fixture.ownerCredentialFile)).toBe(LIVE)
   })
