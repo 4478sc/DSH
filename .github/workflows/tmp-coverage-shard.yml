@@ -1,0 +1,74 @@
+name: Coverage shard experiment (temporary)
+
+on:
+  push:
+    branches:
+      - tmp/coverage-shard
+
+permissions:
+  contents: read
+
+jobs:
+  shard:
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4, 5, 6]
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      DSH_COVERAGE_PARTITION_MODE: '1'
+      DSH_COVERAGE_TEST_TIMEOUT_MS: '90000'
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - name: Use runner-owned temporary storage
+        run: echo "TMPDIR=${{ runner.temp }}" >> "$GITHUB_ENV"
+      - uses: pnpm/action-setup@v5.0.0
+      - uses: actions/setup-node@v7.0.0
+        with:
+          node-version: 24.9
+      - run: pnpm install --frozen-lockfile
+      - run: bash scripts/prepare-ci-bubblewrap.sh
+      - run: pnpm run build:native-system
+      - name: List this shard's files
+        run: pnpm exec vitest list --filesOnly --shard=${{ matrix.shard }}/6 > shard-files-${{ matrix.shard }}.txt
+      - name: Run this shard's coverage
+        run: pnpm exec vitest run --coverage --shard=${{ matrix.shard }}/6 --maxWorkers=1 --reporter=blob --outputFile.blob=coverage-shard-${{ matrix.shard }}.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: coverage-shard-${{ matrix.shard }}
+          path: |
+            coverage-shard-${{ matrix.shard }}.json
+            shard-files-${{ matrix.shard }}.txt
+
+  merge:
+    needs: shard
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v5.0.0
+      - uses: actions/setup-node@v7.0.0
+        with:
+          node-version: 24.9
+      - run: pnpm install --frozen-lockfile
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: coverage-shard-*
+          path: coverage-artifacts
+          merge-multiple: true
+      - name: Verify every test file ran exactly once
+        run: |
+          mkdir -p coverage-shards
+          cp coverage-artifacts/coverage-shard-*.json coverage-shards/
+          cat coverage-artifacts/shard-files-*.txt | grep -v '^$' | sort > actual.txt
+          pnpm exec vitest list --filesOnly | grep -v '^$' | sort > expected.txt
+          diff -u expected.txt actual.txt
+          test -z "$(sort actual.txt | uniq -d)"
+          wc -l expected.txt actual.txt
+      - name: Merge coverage and enforce thresholds
+        run: pnpm exec vitest --merge-reports=coverage-shards --coverage
