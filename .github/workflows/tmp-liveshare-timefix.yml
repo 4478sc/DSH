@@ -1,0 +1,73 @@
+name: Live Share time-basis verification (temporary)
+
+on:
+  push:
+    branches:
+      - tmp/liveshare-timefix
+
+permissions:
+  contents: read
+
+jobs:
+  targeted:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      DSH_COVERAGE_TEST_TIMEOUT_MS: '90000'
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - name: Use runner-owned temporary storage
+        run: echo "TMPDIR=${{ runner.temp }}" >> "$GITHUB_ENV"
+      - uses: pnpm/action-setup@v5.0.0
+      - uses: actions/setup-node@v7.0.0
+        with:
+          node-version: 24.9
+      - run: pnpm install --frozen-lockfile
+      - run: bash scripts/prepare-ci-bubblewrap.sh
+      - run: pnpm run build:native-system
+      - name: Run the two original timeout cases
+        run: |
+          set -o pipefail
+          pnpm exec vitest run packages/experimental/liveshare/tests/owner-credential-horizon.host.spec.ts -t "adopts the horizon" --reporter=verbose 2>&1 | tee targeted.log
+      - name: Run the whole file
+        if: always()
+        run: |
+          set -o pipefail
+          pnpm exec vitest run packages/experimental/liveshare/tests/owner-credential-horizon.host.spec.ts --reporter=verbose 2>&1 | tee whole-file.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: liveshare-timefix-targeted
+          path: |
+            targeted.log
+            whole-file.log
+
+  coverage:
+    needs: targeted
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      DSH_COVERAGE_TEST_TIMEOUT_MS: '90000'
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - name: Use runner-owned temporary storage
+        run: echo "TMPDIR=${{ runner.temp }}" >> "$GITHUB_ENV"
+      - uses: pnpm/action-setup@v5.0.0
+      - uses: actions/setup-node@v7.0.0
+        with:
+          node-version: 24.9
+      - run: pnpm install --frozen-lockfile
+      - run: bash scripts/prepare-ci-bubblewrap.sh
+      - name: Run the original full coverage gate
+        run: |
+          set -o pipefail
+          pnpm run check:ci:coverage 2>&1 | tee coverage.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: liveshare-timefix-coverage
+          path: coverage.log
