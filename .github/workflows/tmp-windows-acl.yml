@@ -1,0 +1,59 @@
+name: Windows ACL diagnostic (temporary)
+
+on:
+  push:
+    branches:
+      - tmp/windows-acl-diag
+
+permissions:
+  contents: read
+
+jobs:
+  acl:
+    strategy:
+      fail-fast: false
+      matrix:
+        ref:
+          - main
+          - 81c46c8ca45339bb6c82d30ed567da236fb25d6f
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          ref: ${{ matrix.ref }}
+          persist-credentials: false
+      - uses: pnpm/action-setup@v5.0.0
+      - uses: actions/setup-node@v7.0.0
+        with:
+          node-version: 24.9
+      - run: pnpm install --frozen-lockfile
+      - name: Capture non-sensitive runner and ACL context
+        shell: pwsh
+        run: |
+          "REF=${{ matrix.ref }}"
+          "ImageOS=$env:ImageOS"
+          "ImageVersion=$env:ImageVersion"
+          Get-ComputerInfo | Select-Object WindowsProductName, WindowsVersion, OsBuildNumber | Format-List
+          $tempAcl = Get-Acl $env:RUNNER_TEMP
+          "TEMP_ARE_ACCESS_RULES_PROTECTED=$($tempAcl.AreAccessRulesProtected)"
+          "TEMP_ACCESS_RULE_COUNT=$($tempAcl.Access.Count)"
+          $probe = Join-Path $env:RUNNER_TEMP "acl-inherit-check"
+          New-Item -ItemType Directory -Path $probe -Force | Out-Null
+          $probeAcl = Get-Acl $probe
+          "PROBE_CREATED=$([bool](Test-Path $probe))"
+          "PROBE_ARE_ACCESS_RULES_PROTECTED=$($probeAcl.AreAccessRulesProtected)"
+          "PROBE_ACCESS_RULE_COUNT=$($probeAcl.Access.Count)"
+          Remove-Item $probe -Recurse -Force
+          "GROUP_COUNT=$((whoami /groups | Measure-Object).Count)"
+          "ENABLED_PRIVILEGE_COUNT=$((whoami /priv | Select-String 'Enabled').Count)"
+          whoami /groups | Select-String 'Mandatory Label' | ForEach-Object { $_.Line.Trim() }
+      - name: Run the unmodified targeted ACL test
+        shell: pwsh
+        run: |
+          pnpm exec vitest run packages/sandbox/sandbox-windows-acl/tests/runner.spec.ts -t "a FullControl open inside a granted root still works" --reporter=verbose 2>&1 | Tee-Object -FilePath acl-test.log
+          exit $LASTEXITCODE
+      - uses: actions/upload-artifact@v4
+        with:
+          name: acl-${{ matrix.ref }}
+          path: acl-test.log
