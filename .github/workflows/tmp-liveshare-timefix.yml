@@ -31,6 +31,12 @@ jobs:
         run: |
           set -o pipefail
           pnpm exec vitest run packages/experimental/liveshare/tests/owner-credential-horizon.host.spec.ts -t "adopts the horizon" --reporter=verbose 2>&1 | tee targeted.log
+      - name: Run the four remaining failing files in isolation
+        if: always()
+        run: |
+          set -o pipefail
+          npm --version
+          pnpm exec vitest run scripts/release/verify-packed-install.spec.ts packages/experimental/browser-use-stagehand-native/tests/loader-composition.spec.ts packages/experimental/browser-use-stagehand-native/tests/worker-protocol.spec.ts packages/boot/plugin-market/tests/repository-cache.spec.ts --reporter=verbose 2>&1 | tee remaining.log
       - name: Run the whole file
         if: always()
         run: |
@@ -43,6 +49,7 @@ jobs:
           path: |
             targeted.log
             whole-file.log
+            remaining.log
 
   coverage:
     needs: targeted
