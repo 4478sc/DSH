@@ -1,0 +1,46 @@
+name: Child write approval (Windows)
+
+# Narrow GitHub-hosted Windows lane for the child write approval unit spec.
+# The repository's enterprise runner pools are not available on every fork or
+# personal repository, so this lane pins the standard hosted image and runs the
+# focused spec with an immutable install. It does not replace the PR-wide
+# Windows coverage lane in ci-windows.yml.
+on:
+  pull_request:
+    paths:
+      - 'packages/subagent/subagent/**'
+      - '.github/workflows/child-write-approval-windows.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  DSH_TELEMETRY_DISABLED: '1'
+
+jobs:
+  windows-vitest:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v5.0.0
+        with:
+          dest: ${{ runner.temp }}/setup-pnpm-js-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}
+      - uses: actions/setup-node@v7.0.0
+        with:
+          node-version: '24'
+      - name: Install (immutable)
+        shell: pwsh
+        run: pnpm install --frozen-lockfile
+      - name: Build host native addon
+        shell: pwsh
+        run: pnpm run build:native-system
+      - name: Run child-write-approval Vitest
+        shell: pwsh
+        run: pnpm exec vitest run packages/subagent/subagent/tests/child-write-approval.spec.ts
