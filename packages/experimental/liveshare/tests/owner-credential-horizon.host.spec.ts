@@ -63,6 +63,8 @@ async function relayStandIn(options: {
   readonly probe?: Answer
 }): Promise<RelayStandIn> {
   const claims: RelayStandIn['claims'] = []
+  let probeEntries = 0
+  let probeExits = 0
   const server = createServer((req, res) => {
     if (req.url?.startsWith('/__liveshare/share/claim') === true) {
       claims.push({
@@ -73,7 +75,11 @@ async function relayStandIn(options: {
       return
     }
     if (req.url?.startsWith('/__liveshare/owner-credential') === true) {
+      probeEntries += 1
+      diag(`probe:entry:${probeEntries}`)
       answer(res, options.probe ?? { body: { supported: true } })
+      probeExits += 1
+      diag(`probe:exit:${probeExits}`)
       return
     }
     res.writeHead(404, { 'content-type': 'application/json' })
@@ -163,7 +169,12 @@ describe('owner host credential horizon', () => {
     diag('test1:host:ready')
 
     diag('test1:poll:start')
-    await expect.poll(async () => (await fixture.identity()).state).toBe('verified')
+    await expect.poll(async () => {
+      diag('test1:identity:start')
+      const status = await fixture.identity()
+      diag(`test1:identity:return:${status.state}`)
+      return status.state
+    }).toBe('verified')
     diag('test1:poll:done')
     expect(await fixture.identity()).toMatchObject({ state: 'verified', expiresAt: LIVE })
     // The host presented the token it held even though its own expiry read had passed: the Relay is

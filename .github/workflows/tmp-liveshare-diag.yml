@@ -11,7 +11,7 @@ permissions:
 jobs:
   diag:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 20
     env:
       DSH_COVERAGE_TEST_TIMEOUT_MS: '90000'
     steps:
@@ -42,23 +42,10 @@ jobs:
         if: always()
         run: |
           set -o pipefail
-          pnpm exec vitest run packages/experimental/liveshare/tests/owner-credential-horizon.host.spec.ts -t "adopts the horizon the Relay reports for a claim past the signed expiry" --reporter=verbose 2>&1 | tee test1-alone.log
-      - name: Run the capability-probe test alone
-        if: always()
-        run: |
-          set -o pipefail
-          pnpm exec vitest run packages/experimental/liveshare/tests/owner-credential-horizon.host.spec.ts -t "adopts the horizon the capability probe reports when no share reaches a claim" --reporter=verbose 2>&1 | tee test2-alone.log
-      - name: Run both timeout cases together
-        if: always()
-        run: |
-          set -o pipefail
-          pnpm exec vitest run packages/experimental/liveshare/tests/owner-credential-horizon.host.spec.ts -t "adopts the horizon" --reporter=verbose 2>&1 | tee both.log
+          pnpm exec vitest run packages/experimental/liveshare/tests/owner-credential-horizon.host.spec.ts -t "adopts the horizon the Relay reports for a claim past the signed expiry" --reporter=verbose 2>&1 | tee liveshare-diag.log
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: liveshare-diag
           if-no-files-found: warn
-          path: |
-            test1-alone.log
-            test2-alone.log
-            both.log
+          path: liveshare-diag.log
