@@ -1,8 +1,6 @@
 /** External browser and model fixtures around the real provider, Worker, and RPC. */
 import { registerHooks, syncBuiltinESMExports } from 'node:module'
-import { readFileSync } from 'node:fs'
 import workerThreads from 'node:worker_threads'
-import ts from 'typescript'
 
 export const name = 'browser-use-stagehand-native-fixture'
 export const inject = ['browserUse', 'agents', 'tools', 'systemPrompt']
@@ -21,26 +19,9 @@ export function installExternalBrowserHooks() {
       const proxy = `export * from ${JSON.stringify(sdkFixture)}; export { StagehandClientCreateConfigSchema } from ${JSON.stringify(actual)};`
       return { url: `data:text/javascript,${encodeURIComponent(proxy)}`, shortCircuit: true }
     },
-    // Built profiles use plain Node; only the external fixtures need transpilation.
-    load(url, context, nextLoad) {
-      if (url !== sdkFixture && url !== chromiumFixture) {
-        const loaded = nextLoad(url, context)
-        if (loaded.source == null) console.error(`[fixture-load-null] ${url} format=${String(loaded.format)}`)
-        // Node 24 can report a file module with a null source to a registerHooks loader;
-        // supply the bytes so a custom load hook never turns a normal import into an error.
-        if (loaded.source == null && url.startsWith('file:')) {
-          return { ...loaded, source: readFileSync(new URL(url), 'utf8'), shortCircuit: true }
-        }
-        return loaded
-      }
-      return {
-        format: 'module',
-        source: ts.transpileModule(readFileSync(new URL(url), 'utf8'), {
-          compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 },
-        }).outputText,
-        shortCircuit: true,
-      }
-    },
+    // Built profiles use plain Node 24, whose native TypeScript loader handles the fixture
+    // modules. Registering a load hook here would also receive builtin modules with a null
+    // source, which Node rejects from a customization hook.
   })
   return () => hooks.deregister()
 }
