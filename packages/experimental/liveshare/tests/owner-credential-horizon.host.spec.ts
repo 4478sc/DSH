@@ -65,13 +65,19 @@ async function relayStandIn(options: {
   const claims: RelayStandIn['claims'] = []
   let probeEntries = 0
   let probeExits = 0
+  let claimEntries = 0
+  let claimExits = 0
   const server = createServer((req, res) => {
     if (req.url?.startsWith('/__liveshare/share/claim') === true) {
       claims.push({
         url: new URL(req.url, 'http://relay.local'),
         credential: req.headers['x-liveshare-owner-credential'] as string | undefined,
       })
+      claimEntries += 1
+      diag(`claim:entry:${claimEntries}`)
       answer(res, options.claim)
+      claimExits += 1
+      diag(`claim:exit:${claimExits}`)
       return
     }
     if (req.url?.startsWith('/__liveshare/owner-credential') === true) {
@@ -92,7 +98,7 @@ async function relayStandIn(options: {
   return {
     relayUrl: `http://127.0.0.1:${String(port)}`,
     claims,
-    close: async () => { diag('relay:close:start'); await new Promise<void>((resolve) => { server.close(() => { resolve() }) }); diag('relay:close:done') },
+    close: async () => { diag(`claim:final:${claimEntries}/${claimExits}:${claims.length}`); diag('relay:close:start'); await new Promise<void>((resolve) => { server.close(() => { resolve() }) }); diag('relay:close:done') },
   }
 }
 
@@ -168,11 +174,17 @@ describe('owner host credential horizon', () => {
     const fixture = await host({ relayUrl: relay.relayUrl, expiresAt: PAST, shares: true })
     diag('test1:host:ready')
 
+    let identityCalls = 0
+    let lastIdentityState: string | undefined
+    onTestFinished(() => { diag(`identity:final:${identityCalls}:${lastIdentityState ?? 'none'}`) })
     diag('test1:poll:start')
     await expect.poll(async () => {
-      diag('test1:identity:start')
       const status = await fixture.identity()
-      diag(`test1:identity:return:${status.state}`)
+      identityCalls += 1
+      if (status.state !== lastIdentityState) {
+        lastIdentityState = status.state
+        diag(`identity:state:${status.state}`)
+      }
       return status.state
     }).toBe('verified')
     diag('test1:poll:done')
