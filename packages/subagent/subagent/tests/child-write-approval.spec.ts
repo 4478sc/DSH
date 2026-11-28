@@ -15,7 +15,7 @@ import type { Agent } from '@deepseek-ai/dsh-agent'
 import AgentLoop from '@deepseek-ai/dsh-agent-loop'
 import { mountAgentLoopTestDependencies } from '@deepseek-ai/dsh-agent-loop-testkit'
 import SandboxedFileSystem from '@deepseek-ai/dsh-fs-sandbox'
-import type { ContentBlock } from '@deepseek-ai/dsh-llm'
+import { ToolCallId, type ContentBlock } from '@deepseek-ai/dsh-llm'
 import SandboxPolicyService from '@deepseek-ai/dsh-sandbox-policy'
 import { SessionId, type SessionEvent } from '@deepseek-ai/dsh-session'
 import SubagentRuntime from '@deepseek-ai/dsh-subagent'
@@ -323,7 +323,7 @@ describe('child write approval forwarding', () => {
     try {
       await run.result
       const child = run.localAgent
-      const request = { agent: child, toolName: 'write', callId: 'call-1' } as unknown as ApprovalRequestEvent
+      const request: ApprovalRequestEvent = { agent: child, toolName: 'write', callId: ToolCallId('call-1') }
       const covered = JSON.stringify({
         file_path: target,
         content: 'x',
