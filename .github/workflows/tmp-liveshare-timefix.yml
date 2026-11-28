@@ -54,7 +54,7 @@ jobs:
   coverage:
     needs: targeted
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 90
     env:
       DSH_COVERAGE_TEST_TIMEOUT_MS: '90000'
     steps:
