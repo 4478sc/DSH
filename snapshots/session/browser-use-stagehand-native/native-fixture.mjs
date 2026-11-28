@@ -25,6 +25,7 @@ export function installExternalBrowserHooks() {
     load(url, context, nextLoad) {
       if (url !== sdkFixture && url !== chromiumFixture) {
         const loaded = nextLoad(url, context)
+        if (loaded.source == null) console.error(`[fixture-load-null] ${url} format=${String(loaded.format)}`)
         // Node 24 can report a file module with a null source to a registerHooks loader;
         // supply the bytes so a custom load hook never turns a normal import into an error.
         if (loaded.source == null && url.startsWith('file:')) {
