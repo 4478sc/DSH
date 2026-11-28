@@ -277,7 +277,8 @@ it('deletes least recently used repositories beyond the cache size and stale sta
   rmSync(join(root, 'cache', 'stray.txt'))
   await repositories.read(second.url, second.commit, 'README.md', 100, signal)
   await repositories.settled()
-  expect(readdirSync(join(root, 'cache'))).toHaveLength(2)
+  const cachedEntries = readdirSync(join(root, 'cache'), { withFileTypes: true })
+  expect(cachedEntries.map(entry => entry.name), cachedEntries.map(entry => `${entry.name}:${entry.isDirectory() ? 'dir' : 'file'}`).join(',')).toHaveLength(2)
   await repositories.read(third.url, third.commit, 'README.md', 100, signal)
   await repositories.settled()
   // The least recently used clone goes first; the two newer ones fit.

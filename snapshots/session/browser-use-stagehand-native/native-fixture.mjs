@@ -23,7 +23,15 @@ export function installExternalBrowserHooks() {
     },
     // Built profiles use plain Node; only the external fixtures need transpilation.
     load(url, context, nextLoad) {
-      if (url !== sdkFixture && url !== chromiumFixture) return nextLoad(url, context)
+      if (url !== sdkFixture && url !== chromiumFixture) {
+        const loaded = nextLoad(url, context)
+        // Node 24 can report a file module with a null source to a registerHooks loader;
+        // supply the bytes so a custom load hook never turns a normal import into an error.
+        if (loaded.source == null && url.startsWith('file:')) {
+          return { ...loaded, source: readFileSync(new URL(url), 'utf8'), shortCircuit: true }
+        }
+        return loaded
+      }
       return {
         format: 'module',
         source: ts.transpileModule(readFileSync(new URL(url), 'utf8'), {
