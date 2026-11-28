@@ -89,6 +89,21 @@ function quoteForPwsh(value: string): string {
     .replaceAll('\x1b', '`e')
 }
 
+/**
+ * Express a marker literal as a runtime concatenation of two fragments.
+ *
+ * PSReadLine renders the whole input line, so the echoed wrapper carries the
+ * marker source. A runtime expression keeps the complete literal out of that
+ * echo, which lets extraction anchor on the real output even when the echo is
+ * re-rendered or wrapped across terminal rows.
+ * @param value - the full marker literal.
+ * @returns a PowerShell expression whose value equals the literal.
+ */
+function runtimeMarker(value: string): string {
+  const cut = Math.floor(value.length / 2)
+  return `('${value.slice(0, cut)}' + '${value.slice(cut)}')`
+}
+
 function wrapCommand(command: string, marker: CommandMarkers): string {
   // Keep the wrapper on one physical line: PSReadLine renders the echoed
   // input, and a wrapped line would split the echo the extraction strips.
@@ -96,7 +111,7 @@ function wrapCommand(command: string, marker: CommandMarkers): string {
   // regex needs digits immediately after it and the echo continues with
   // quote characters.
   const body = quoteForPwsh(command)
-  return `Write-Output '${marker.start}'; $LASTEXITCODE = $null; $__s = 1; try { Invoke-Expression "${body}"; $__ok = $? } catch { $__ok = $false }; if ($null -ne $LASTEXITCODE) { $__s = [int]$LASTEXITCODE } else { $__s = if ($__ok) { 0 } else { 1 } }; Write-Output ('${marker.end}' + $__s)`
+  return `Write-Output ${runtimeMarker(marker.start)}; $LASTEXITCODE = $null; $__s = 1; try { Invoke-Expression "${body}"; $__ok = $? } catch { $__ok = $false }; if ($null -ne $LASTEXITCODE) { $__s = [int]$LASTEXITCODE } else { $__s = if ($__ok) { 0 } else { 1 } }; Write-Output (${runtimeMarker(marker.end)} + $__s)`
 }
 
 function trimTrailingNewline(text: string): string {

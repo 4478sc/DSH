@@ -1,0 +1,74 @@
+name: Linux coverage green verification (temporary)
+
+on:
+  push:
+    branches:
+      - verify/linux-coverage-green
+
+permissions:
+  contents: read
+
+jobs:
+  targeted:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    env:
+      DSH_COVERAGE_TEST_TIMEOUT_MS: '90000'
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - name: Use runner-owned temporary storage
+        run: echo "TMPDIR=${{ runner.temp }}" >> "$GITHUB_ENV"
+      - uses: pnpm/action-setup@v5.0.0
+      - uses: actions/setup-node@v7.0.0
+        with:
+          node-version: 24
+      - run: pnpm install --frozen-lockfile
+      - run: bash scripts/prepare-ci-bubblewrap.sh
+      - run: pnpm run build:native-system
+      - name: Run the previously failing files in isolation
+        run: |
+          set -o pipefail
+          node --version
+          pnpm exec vitest run \
+            scripts/release/verify-packed-install.spec.ts \
+            packages/experimental/browser-use-stagehand-native/tests/loader-composition.spec.ts \
+            packages/experimental/browser-use-stagehand-native/tests/worker-protocol.spec.ts \
+            packages/boot/plugin-market/tests/repository-cache.spec.ts \
+            packages/terminal/terminal-bash/tests/local.spec.ts \
+            packages/shell/tool-pwsh-persistent/tests/loader-composition.spec.ts \
+            --reporter=verbose 2>&1 | tee targeted.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: coverage-green-targeted
+          path: targeted.log
+
+  coverage:
+    needs: targeted
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env:
+      DSH_COVERAGE_TEST_TIMEOUT_MS: '90000'
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - name: Use runner-owned temporary storage
+        run: echo "TMPDIR=${{ runner.temp }}" >> "$GITHUB_ENV"
+      - uses: pnpm/action-setup@v5.0.0
+      - uses: actions/setup-node@v7.0.0
+        with:
+          node-version: 24
+      - run: pnpm install --frozen-lockfile
+      - run: bash scripts/prepare-ci-bubblewrap.sh
+      - name: Run the original full coverage gate
+        run: |
+          set -o pipefail
+          pnpm run check:ci:coverage 2>&1 | tee coverage.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: coverage-green-coverage
+          path: coverage.log
