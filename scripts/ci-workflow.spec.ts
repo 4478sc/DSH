@@ -1614,10 +1614,14 @@ describe('Issue lifecycle workflow', () => {
     expect(issueEvents.types).toContain('typed')
     expect(issueEvents.types).toContain('untyped')
     const steps = lifecycleJob.steps.filter(isRecord)
+    const modeStep = steps.find(s => s.id === 'mode')
     const tokenStep = steps.find(s => s.name === 'Create project token')
     const handleStep = steps.find(s => s.name === 'Handle repository event')
-    expect(tokenStep?.if).toBeUndefined()
+    expect(modeStep?.run).toContain('.github/issue-management/config.json')
+    expect(tokenStep?.if).toBe("${{ steps.mode.outputs.projects == 'true' }}")
     expect(handleStep?.if).toBeUndefined()
+    expect(handleStep?.env).toMatchObject({ GH_TOKEN: '${{ steps.app-token.outputs.token || github.token }}' })
+    expect(lifecycle.permissions).toEqual({ contents: 'read', issues: 'write', 'pull-requests': 'read' })
 
     // issue-policy owns PR validation; it is read-only and a real gate.
     const policyPullRequest = workflowEvent(policy, 'pull_request')

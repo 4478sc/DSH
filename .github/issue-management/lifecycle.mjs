@@ -7,6 +7,7 @@ import {
   initializeIssueStartDate,
   issueSnapshot,
   projectContext,
+  projectsEnabled,
   setStatus,
   updateStatus,
 } from './github.mjs'
@@ -33,7 +34,7 @@ export async function initializePullRequestStartDates(
   action,
   initialize = initializeIssueStartDate,
 ) {
-  if (action !== 'opened') return
+  if (action !== 'opened' || !projectsEnabled()) return
   const date = projectDate(pull.createdAt)
   for (const number of pull.references.all) await initialize(number, date)
 }
@@ -100,12 +101,13 @@ export async function auditIssue(number, extraErrors = [], status = undefined) {
   const issue = await issueSnapshot(number, status)
   if (!issue) return []
   const repairedIssue = await repairIssueLabels(issue)
-  const errors = [...extraErrors, ...validateIssue(repairedIssue)]
+  const errors = [...extraErrors, ...validateIssue(repairedIssue, projectsEnabled())]
   await upsertAudit(number, errors)
   return errors
 }
 
 async function transitionResolvingIssues(pull, command) {
+  if (!projectsEnabled()) return
   for (const number of pull.references.resolving) {
     const context = await projectContext(number, command === 'changes-requested')
     const target = nextResolvingIssueStatus(
@@ -130,22 +132,24 @@ async function transitionResolvingIssues(pull, command) {
 export async function runLifecycle(eventName, event) {
   if (eventName === 'issues') {
     const number = event.issue.number
-    if (event.action === 'opened') await setStatus(number, 'Inbox')
-    if (event.action === 'closed') {
-      const target = event.issue.state_reason === 'not_planned' ? 'No action' : 'Done'
-      await setStatus(number, target)
+    if (projectsEnabled()) {
+      if (event.action === 'opened') await setStatus(number, 'Inbox')
+      if (event.action === 'closed') {
+        const target = event.issue.state_reason === 'not_planned' ? 'No action' : 'Done'
+        await setStatus(number, target)
+      }
+      if (event.action === 'reopened') {
+        await setStatus(number, 'Inbox')
+      }
+      await ensureProjectItem(number)
     }
-    if (event.action === 'reopened') {
-      await setStatus(number, 'Inbox')
-    }
-    await ensureProjectItem(number)
     await auditIssue(number)
     return
   }
 
   if (eventName === 'pull_request' || eventName === 'pull_request_review') {
     const command = resolvingIssueStatusCommand(eventName, event)
-    if (!command) return
+    if (!command || !projectsEnabled()) return
     const pull = await lifecyclePullRequestSnapshot(event.pull_request.number)
     await transitionResolvingIssues(pull, command)
     if (eventName === 'pull_request') {

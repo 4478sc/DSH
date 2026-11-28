@@ -5,6 +5,11 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
 
+import config from './config.json' with { type: 'json' }
+
+// Keep the Project suites in their historical mode; personal-mode tests override this.
+process.env.DSH_ISSUE_PROJECTS = 'on'
+
 import { api, graphql, initializeIssueStartDate, issueSnapshot } from './github.mjs'
 import { auditIssue, initializePullRequestStartDates, repairIssueLabels, runLifecycle } from './lifecycle.mjs'
 import {
@@ -384,11 +389,11 @@ test('removes reserved labels from Issues before validation', async (t) => {
   assert.deepEqual(validateIssue(repaired), [])
   assert.deepEqual(requests, [
     {
-      url: 'https://api.github.com/repos/deepseek-harness/deepseek-harness/issues/42/labels/kind%2Fbug-fix',
+      url: `https://api.github.com/repos/${config.organization}/${config.repository}/issues/42/labels/kind%2Fbug-fix`,
       method: 'DELETE',
     },
     {
-      url: 'https://api.github.com/repos/deepseek-harness/deepseek-harness/issues/42/labels/bug-fix',
+      url: `https://api.github.com/repos/${config.organization}/${config.repository}/issues/42/labels/bug-fix`,
       method: 'DELETE',
     },
   ])
@@ -432,18 +437,18 @@ test('deletes a stale audit comment after repairing its only violation', async (
   assert.deepEqual(
     requests.map(({ url, method }) => ({ path: new URL(url).pathname + new URL(url).search, method })),
     [
-      { path: '/repos/deepseek-harness/deepseek-harness/issues/42', method: 'GET' },
+      { path: `/repos/${config.organization}/${config.repository}/issues/42`, method: 'GET' },
       { path: '/graphql', method: 'POST' },
       {
-        path: '/repos/deepseek-harness/deepseek-harness/issues/42/labels/kind%2Fbug-fix',
+        path: `/repos/${config.organization}/${config.repository}/issues/42/labels/kind%2Fbug-fix`,
         method: 'DELETE',
       },
       {
-        path: '/repos/deepseek-harness/deepseek-harness/issues/42/comments?per_page=100',
+        path: `/repos/${config.organization}/${config.repository}/issues/42/comments?per_page=100`,
         method: 'GET',
       },
       {
-        path: '/repos/deepseek-harness/deepseek-harness/issues/comments/99',
+        path: `/repos/${config.organization}/${config.repository}/issues/comments/99`,
         method: 'DELETE',
       },
     ],
@@ -545,7 +550,7 @@ test('reads Priority and Status from Project custom fields', async (t) => {
   assert.equal(issue.priority, 'P1')
   assert.equal(issue.status, 'Inbox')
   assert.deepEqual(urls, [
-    'https://api.github.com/repos/deepseek-harness/deepseek-harness/issues/42',
+    `https://api.github.com/repos/${config.organization}/${config.repository}/issues/42`,
     'https://api.github.com/graphql',
   ])
 })
@@ -865,8 +870,8 @@ test('rejects multiple, unknown, legacy, and Issue-source PR labels', () => {
   )
 })
 
-const mockPolicyApi = (t, { pull = {}, requested = true, reviews = [], issues = {}, priority = 'P1', projectError = false } = {}) => {
-  const environment = ['GH_TOKEN', 'GITHUB_TOKEN', 'PROJECT_TOKEN', 'GITHUB_API_URL', 'GITHUB_OUTPUT']
+const mockPolicyApi = (t, { pull = {}, requested = true, reviews = [], issues = {}, priority = 'P1', projectError = false, projects = 'on' } = {}) => {
+  const environment = ['GH_TOKEN', 'GITHUB_TOKEN', 'PROJECT_TOKEN', 'GITHUB_API_URL', 'GITHUB_OUTPUT', 'DSH_ISSUE_PROJECTS']
   const previous = new Map(environment.map((key) => [key, process.env[key]]))
   const directory = mkdtempSync(join(tmpdir(), 'dsh-policy-'))
   t.after(() => {
@@ -877,6 +882,7 @@ const mockPolicyApi = (t, { pull = {}, requested = true, reviews = [], issues = 
     rmSync(directory, { recursive: true, force: true })
   })
   for (const key of environment) delete process.env[key]
+  process.env.DSH_ISSUE_PROJECTS = projects
   process.env.GITHUB_TOKEN = 'repository-token'
   process.env.GITHUB_OUTPUT = join(directory, 'output')
   const requests = []
@@ -976,6 +982,64 @@ test('fails closed when current resolving Issues need a Project token preflight 
   pull.draft = false
   await assert.rejects(runPullRequestCheck(event), /Project access denied/)
   assert.equal(fixture.requests.length, 6)
+})
+
+test('personal mode keeps Issue and label gates without Project reads', async (t) => {
+  const fixture = mockPolicyApi(t, { projects: 'off', pull: { body: 'Fixes #2' }, issues: { 2: {} } })
+  const event = { pull_request: { number: 10 } }
+  assert.deepEqual(await runPullRequestPreflight(event), { eligible: true, needsProject: false })
+  await runPullRequestCheck(event)
+  assert.ok(!fixture.requests.includes('/graphql'))
+  const failing = mockPolicyApi(t, { projects: 'off', pull: { body: '', labels: [] } })
+  await assert.rejects(runPullRequestCheck(event), /Issue policy 未通过/)
+  assert.ok(!failing.requests.includes('/graphql'))
+})
+
+test('personal mode repairs labels and audits without Project mutations', async (t) => {
+  const previousProjects = process.env.DSH_ISSUE_PROJECTS
+  process.env.DSH_ISSUE_PROJECTS = 'off'
+  process.env.GITHUB_TOKEN = 'repository-token'
+  t.after(() => {
+    process.env.DSH_ISSUE_PROJECTS = previousProjects
+    delete process.env.GITHUB_TOKEN
+  })
+  const requests = []
+  t.mock.method(globalThis, 'fetch', async (url, options) => {
+    const parsed = new URL(url)
+    const path = parsed.pathname + parsed.search
+    requests.push((options.method ?? 'GET') + ' ' + path)
+    if (path === '/repos/4478sc/DSH/issues/1') {
+      return Response.json({
+        number: 1,
+        node_id: 'issue-id',
+        labels: [{ name: 'kind/bug' }],
+        type: { name: 'Unknown' },
+        state: 'open',
+        state_reason: null,
+      })
+    }
+    if (path === '/repos/4478sc/DSH/issues/1/comments?per_page=100') return Response.json([])
+    if (path.startsWith('/repos/4478sc/DSH/issues/1/labels/')) return new Response(null, { status: 204 })
+    if (path === '/repos/4478sc/DSH/issues/1/comments') return Response.json({ id: 1 })
+    return Response.json({ message: 'Not Found' }, { status: 404 })
+  })
+  await runLifecycle('issues', { action: 'opened', issue: { number: 1, state_reason: null } })
+  assert.ok(requests.every((request) => !request.includes('/graphql')))
+  assert.ok(requests.includes('DELETE /repos/4478sc/DSH/issues/1/labels/kind%2Fbug'))
+  assert.ok(requests.includes('POST /repos/4478sc/DSH/issues/1/comments'))
+})
+
+test('personal-mode workflows keep trusted checkouts and least privilege', () => {
+  const lifecycle = readFileSync(new URL('../workflows/issue-lifecycle.yml', import.meta.url), 'utf8')
+  assert.ok(lifecycle.includes('permissions:\n  contents: read\n  issues: write\n  pull-requests: read'))
+  assert.ok(lifecycle.includes('ref: ${{ github.event.repository.default_branch }}'))
+  assert.ok(lifecycle.includes("steps.mode.outputs.projects == 'true'"))
+  assert.ok(lifecycle.includes('GH_TOKEN: ${{ steps.app-token.outputs.token || github.token }}'))
+  assert.ok(!lifecycle.includes('pull_request_target'))
+  assert.ok(!lifecycle.includes('github.event.pull_request.head'))
+  const policy = readFileSync(new URL('../workflows/issue-policy.yml', import.meta.url), 'utf8')
+  assert.ok(policy.includes('permissions:\n  contents: read\n  issues: read\n  pull-requests: read'))
+  assert.ok(policy.includes("if: ${{ steps.preflight.outputs.needs-project == 'true' }}"))
 })
 
 test('performs no lifecycle requests for removed signals or title-only edits', async (t) => {
@@ -1123,7 +1187,7 @@ test('reads policy snapshots in reference order and only resolving Project prior
     references: { all: [2, 4], resolving: [2], related: [4] },
     issues: new Map([[2, { priority: 'P1' }], [4, { priority: null }]]),
   })
-  const repo = '/repos/deepseek-harness/deepseek-harness'
+  const repo = `/repos/${config.organization}/${config.repository}`
   assert.deepEqual(fixture.requests, [
     repo + '/pulls/10',
     repo + '/pulls/10/requested_reviewers',
@@ -1147,7 +1211,7 @@ test('reads lifecycle references for draft Bot PRs without review or Project req
     issues: new Map([[2, { priority: null }], [4, { priority: null }]]),
     createdAt: '2026-08-27T16:00:00Z',
   })
-  const repo = '/repos/deepseek-harness/deepseek-harness'
+  const repo = `/repos/${config.organization}/${config.repository}`
   assert.deepEqual(fixture.requests, [repo + '/pulls/10', repo + '/issues/2', repo + '/issues/4'])
   assert.deepEqual(fixture.output, [])
 })

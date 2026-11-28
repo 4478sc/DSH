@@ -17,6 +17,19 @@ function projectToken() {
 }
 
 /**
+ * Whether this deployment maintains an organization Project board.
+ * An explicit `projects: false` config disables every Project read and write;
+ * the `DSH_ISSUE_PROJECTS=off` environment override exists for deployments and
+ * tests that run the same scripts without Project access.
+ * @returns {boolean} Whether Project operations are configured.
+ */
+export function projectsEnabled() {
+  if (process.env.DSH_ISSUE_PROJECTS === 'off') return false
+  if (process.env.DSH_ISSUE_PROJECTS === 'on') return true
+  return config.projects !== false
+}
+
+/**
  * Send one GitHub REST request; HTTP failures retain the method, path, status, and body.
  * @param {string} path API path including any query string.
  * @param {object} options Fetch options; allow404 returns null for a 404.
@@ -71,14 +84,14 @@ export async function graphql(query, variables) {
 export async function issueSnapshot(number, status = undefined) {
   const issue = await api(`/repos/${config.organization}/${config.repository}/issues/${number}`)
   if (issue.pull_request) return null
-  const context = await projectContext(number)
+  const context = projectsEnabled() ? await projectContext(number) : undefined
   return {
     number,
     nodeId: issue.node_id,
     labels: issue.labels.map((label) => label.name),
     type: issue.type?.name ?? null,
-    priority: context.item?.priorityValue?.name ?? null,
-    status: status === undefined ? (context.item?.fieldValueByName?.name ?? null) : status,
+    priority: context?.item?.priorityValue?.name ?? null,
+    status: status === undefined ? (context?.item?.fieldValueByName?.name ?? null) : status,
     state: issue.state,
     stateReason: issue.state_reason ?? null,
   }
@@ -92,6 +105,7 @@ export async function issueSnapshot(number, status = undefined) {
  * @returns {Promise<object>} Project, Issue, fields, optional item, and status actor; never writes.
  */
 export async function projectContext(number, includeStatusActor = false, includeStartDate = false) {
+  if (!projectsEnabled()) throw new Error('Projects are disabled by config')
   const data = await graphql(
     `query(
       $organization: String!
@@ -213,6 +227,7 @@ export async function projectContext(number, includeStatusActor = false, include
  * @returns {Promise<object>} Project context with an existing or newly added item.
  */
 export async function ensureProjectItem(number, includeStartDate = false) {
+  if (!projectsEnabled()) throw new Error('Projects are disabled by config')
   const context = await projectContext(number, false, includeStartDate)
   if (context.item) return context
   const data = await graphql(
@@ -241,6 +256,7 @@ export async function ensureProjectItem(number, includeStartDate = false) {
  * @returns {Promise<void>} Resolves after the conditional Project update.
  */
 export async function initializeIssueStartDate(number, date) {
+  if (!projectsEnabled()) throw new Error('Projects are disabled by config')
   const context = await ensureProjectItem(number, true)
   if (context.item.startDateValue?.date) return
   await graphql(
@@ -268,6 +284,7 @@ export async function initializeIssueStartDate(number, date) {
  * @returns {Promise<void>} Resolves after the optional update; rejects an unknown option.
  */
 export async function updateStatus(context, status) {
+  if (!projectsEnabled()) throw new Error('Projects are disabled by config')
   const option = context.statusField.options.find((candidate) => candidate.name === status)
   if (!option) throw new Error(`Status 不存在：${status}`)
   if (context.item.fieldValueByName?.name === status) return
