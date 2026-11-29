@@ -414,6 +414,39 @@ export function grantWrite(
 }
 
 /**
+ * Merge the ambient-delete deny into one directory's EXPLICIT DACL.
+ *
+ * `grantWrite` writes the deny once on the granted root and children receive it
+ * as an INHERITED ACE. Windows orders inherited denies after a child's explicit
+ * allows, where a FullControl allow satisfies a `GENERIC_ALL` open before the
+ * deny is read — every directory an elevated account creates carries such an
+ * allow. Writing the same deny explicitly puts it before those allows (the
+ * canonical order lists explicit denies first), which is what keeps the right
+ * withheld on hosts whose default ACLs grant Administrators FullControl. The
+ * Low label is left alone: the root grant owns it.
+ * @param api - the binding table.
+ * @param path - the directory whose explicit DACL gains the deny.
+ * @param worldSidPtr - the Everyone SID the deny names.
+ */
+export function grantAmbientDeleteDeny(api: Win32Bindings, path: string, worldSidPtr: NativePtr): void {
+  withPathLock(api, path, () => {
+    const { oldAcl, descriptor } = readCurrentSecurity(api, path)
+    if (oldAcl !== null && hasExactDeny(oldAcl, worldSidPtr)) {
+      if (descriptor !== null) {
+        const freed = api.localFree(descriptor)
+        if (!isNullPtr(freed)) throwLastError(api, 'LocalFree', `grantAmbientDeleteDeny(${path}) descriptor`)
+      }
+      return
+    }
+    mergeAndApply(
+      api, path,
+      buildExplicitAccess(worldSidPtr, abi.DENY_ACCESS, abi.FILE_DELETE_CHILD, abi.CONTAINER_INHERIT_ACE),
+      oldAcl, { kind: 'keep' }, descriptor, 'grantAmbientDeleteDeny',
+    )
+  })
+}
+
+/**
  * Remove every ACE for the capability SID from the directory DACL (REVOKE_ACCESS
  * merge — other entries are preserved). The shared Low label is cleared only
  * when no other capability grant remains on the directory: two grants may

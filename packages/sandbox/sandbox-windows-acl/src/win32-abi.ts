@@ -105,6 +105,14 @@ export const FILE_SHARE_WRITE = 0x00000002
 export const FILE_SHARE_DELETE = 0x00000004
 /** CreateFile disposition that opens or creates the file. */
 export const OPEN_ALWAYS = 4
+/** CreateFile disposition that opens an existing object only. */
+export const OPEN_EXISTING = 3
+/** Generic all-access bit requested by the ambient-delete check. */
+export const GENERIC_ALL = 0x10000000
+/** CreateFile flag that permits opening a directory handle. */
+export const FILE_FLAG_BACKUP_SEMANTICS = 0x02000000
+/** Win32 ERROR_ACCESS_DENIED, the access check's refusal. */
+export const ERROR_ACCESS_DENIED = 5
 /** LockFileEx exclusive-lock flag. */
 export const LOCKFILE_EXCLUSIVE_LOCK = 0x2
 /** LockFileEx immediate-failure flag. */
