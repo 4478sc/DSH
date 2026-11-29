@@ -40,7 +40,8 @@ jobs:
         if: always()
         run: |
           pnpm exec vitest run packages/shell/tool-pwsh-persistent/tests \
-            --coverage --coverage.reporter=text 2>&1 | tee pwsh-coverage.log || true
+            --coverage --coverage.include='packages/shell/tool-pwsh-persistent/src/**' \
+            --coverage.reporter=text --coverage.reporter=json 2>&1 | tee pwsh-coverage.log || true
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -48,3 +49,4 @@ jobs:
           path: |
             targeted.log
             pwsh-coverage.log
+            coverage/coverage-final.json

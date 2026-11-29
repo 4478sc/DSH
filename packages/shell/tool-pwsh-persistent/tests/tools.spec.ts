@@ -213,9 +213,12 @@ class StubTerminalSession implements TerminalBackendSession {
       // preceded the write arrived after it.
       const output = `${start ?? ''}\n`
       this.scrollback += output
+      // Snapshot the running status into the settled result, then exit: the
+      // settle must not report the exit the tool has to discover afterwards.
+      const settled = this.result(output, 'stdin_read')
       this.statusValue = { kind: 'exited', exitCode: 3, signal: null }
       this.throwOnSend = true
-      return this.operation(Promise.resolve(this.result(output, 'stdin_read')))
+      return this.operation(Promise.resolve(settled))
     }
     if (this.mode === 'incremental-fallback') {
       const incremental = `${start ?? ''}\nincrement\n${this.motd}`
