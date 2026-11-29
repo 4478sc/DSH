@@ -24,29 +24,48 @@ class GitHubApiError extends Error {
   }
 }
 
+/** Policy fields every deployment must declare. */
+const REQUIRED_POLICY_FIELDS = new Set(['defaultPoints', 'requiredPoints', 'reviewerPoints'])
+/** Policy fields a deployment may add. */
+const OPTIONAL_POLICY_FIELDS = new Set(['authorPoints'])
+
 /**
  * Parse the approval score policy.
  * @param {string} source Approval policy JSON.
- * @returns {{requiredPoints: number, defaultPoints: number, reviewerPoints: Map<string, number>}} Validated policy.
+ * @returns {{requiredPoints: number, defaultPoints: number, reviewerPoints: Map<string, number>, authorPoints: Map<string, number>}} Validated policy.
  */
 export function parseApprovalPolicy(source) {
   const value = JSON.parse(source)
   if (!isRecord(value)) throw new Error('approval policy must be an object')
-  const fields = Object.keys(value).sort()
-  if (fields.join(',') !== 'defaultPoints,requiredPoints,reviewerPoints') {
-    throw new Error('approval policy must contain only defaultPoints, requiredPoints, and reviewerPoints')
+  const unknown = Object.keys(value).filter(field => !REQUIRED_POLICY_FIELDS.has(field) && !OPTIONAL_POLICY_FIELDS.has(field))
+  if (unknown.length > 0) {
+    throw new Error(`approval policy must contain only defaultPoints, requiredPoints, reviewerPoints, and authorPoints (unknown: ${unknown.sort().join(', ')})`)
+  }
+  for (const field of REQUIRED_POLICY_FIELDS) {
+    if (!(field in value)) throw new Error(`approval policy must declare ${field}`)
   }
   const requiredPoints = positiveInteger(value.requiredPoints, 'requiredPoints')
   const defaultPoints = positiveInteger(value.defaultPoints, 'defaultPoints')
-  if (!isRecord(value.reviewerPoints)) throw new Error('reviewerPoints must be an object')
-  const reviewerPoints = new Map()
-  for (const [login, pointsValue] of Object.entries(value.reviewerPoints)) {
-    validateLogin(login, 'approval policy reviewer')
+  const authorPoints = value.authorPoints === undefined ? new Map() : pointsMap(value.authorPoints, 'authorPoints')
+  return { requiredPoints, defaultPoints, reviewerPoints: pointsMap(value.reviewerPoints, 'reviewerPoints'), authorPoints }
+}
+
+/**
+ * Parse one login-to-points map.
+ * @param {unknown} value Raw policy field.
+ * @param {string} field Field name, for validation messages.
+ * @returns {Map<string, number>} Points keyed by lowercased login.
+ */
+function pointsMap(value, field) {
+  if (!isRecord(value)) throw new Error(`${field} must be an object`)
+  const points = new Map()
+  for (const [login, pointsValue] of Object.entries(value)) {
+    validateLogin(login, `approval policy ${field}`)
     const key = login.toLowerCase()
-    if (reviewerPoints.has(key)) throw new Error(`duplicate approval policy reviewer @${login}`)
-    reviewerPoints.set(key, positiveInteger(pointsValue, `reviewerPoints.${login}`))
+    if (points.has(key)) throw new Error(`duplicate approval policy ${field} @${login}`)
+    points.set(key, positiveInteger(pointsValue, `${field}.${login}`))
   }
-  return { requiredPoints, defaultPoints, reviewerPoints }
+  return points
 }
 
 /**
@@ -265,7 +284,12 @@ export async function evaluateApproval({ event, policySource, api, getOwnership 
   const reviewerPoints = approvals.reduce((sum, approval) => sum + approval.points, 0)
   if (blockers.length === 0 && reviewerPoints < policy.requiredPoints) {
     const mergedCount = await getMergedCount(pull, api)
-    authorCredit = { mergedCount, points: authorCreditPoints(mergedCount) }
+    // A pinned account contributes its policy value instead of the history
+    // formula; the merged count stays in the log beside it.
+    authorCredit = {
+      mergedCount,
+      points: policy.authorPoints.get(pull.author.toLowerCase()) ?? authorCreditPoints(mergedCount),
+    }
   }
   const pointsBeforeOwnership = reviewerPoints + (authorCredit?.points ?? 0)
   if (blockers.length === 0 && pointsBeforeOwnership < policy.requiredPoints
