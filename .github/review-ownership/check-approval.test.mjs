@@ -51,6 +51,7 @@ test('loads the repository approval score policy', () => {
     ['turtle1999', 2],
     ['turtle2099', 2],
   ])
+  assert.deepEqual([...policy.authorPoints], [['4478sc', 2]])
 })
 
 test('rejects invalid approval score policies', () => {
@@ -63,6 +64,10 @@ test('rejects invalid approval score policies', () => {
     ['{"requiredPoints":2,"defaultPoints":1,"reviewerPoints":{"bad login":2}}', /invalid login/u],
     ['{"requiredPoints":2,"defaultPoints":1,"reviewerPoints":{"User":2,"user":2}}', /duplicate/u],
     ['{"requiredPoints":2,"defaultPoints":1,"reviewerPoints":{"user":-1}}', /positive integer/u],
+    ['{"requiredPoints":2,"defaultPoints":1,"reviewerPoints":{},"authorPoints":[]}', /authorPoints must be an object/u],
+    ['{"requiredPoints":2,"defaultPoints":1,"reviewerPoints":{},"authorPoints":{"bad login":2}}', /invalid login/u],
+    ['{"requiredPoints":2,"defaultPoints":1,"reviewerPoints":{},"authorPoints":{"User":2,"user":2}}', /duplicate/u],
+    ['{"requiredPoints":2,"defaultPoints":1,"reviewerPoints":{},"authorPoints":{"user":0}}', /positive integer/u],
   ]) {
     assert.throws(() => parseApprovalPolicy(source), message)
   }
@@ -667,6 +672,32 @@ for (const [mergedCount, credit] of [[0, 0], [1, 0.011], [50, 0.55], [99, 1.089]
     assert.deepEqual(result.approvals, [])
   })
 }
+
+test('a pinned author credit meets the threshold without reviewer approvals', async () => {
+  const pinnedSource = JSON.stringify({
+    requiredPoints: 2, defaultPoints: 1, reviewerPoints: {}, authorPoints: { '4478SC': 2 },
+  })
+  const result = await evaluateApproval({
+    event: pullRequestEvent({ author: '4478sc' }), policySource: pinnedSource, getMergedCount: async () => 3,
+    api: async path => path.includes('/reviews?') ? [] : { permission: 'write' },
+  })
+  assert.equal(result.state, 'success')
+  assert.deepEqual(result.authorCredit, { mergedCount: 3, points: 2 })
+  assert.match(result.description, /2\/2 approval points \(author 2\)/u)
+  assert.deepEqual(result.approvals, [])
+})
+
+test('an unpinned author keeps the merged-history formula', async () => {
+  const pinnedSource = JSON.stringify({
+    requiredPoints: 2, defaultPoints: 1, reviewerPoints: {}, authorPoints: { '4478SC': 2 },
+  })
+  const result = await evaluateApproval({
+    event: pullRequestEvent({ author: 'someone-else' }), policySource: pinnedSource, getMergedCount: async () => 50,
+    api: async path => path.includes('/reviews?') ? [] : { permission: 'write' },
+  })
+  assert.equal(result.state, 'pending')
+  assert.deepEqual(result.authorCredit, { mergedCount: 50, points: 0.55 })
+})
 
 test('combines author credit and reviewer ownership at the passing threshold', async () => {
   for (let mergedCount = 0; mergedCount <= 90; mergedCount++) {
