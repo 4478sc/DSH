@@ -1,0 +1,38 @@
+name: Temporary oxlint contract Windows verification
+
+on:
+  push:
+    branches:
+      - verify/oxlint-split
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - name: Enable Developer Mode (symlink support)
+        shell: pwsh
+        run: >-
+          reg add "HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\AppModelUnlock"
+          /t REG_DWORD /f /v "AllowDevelopmentWithoutDevLicense" /d "1"
+      - uses: pnpm/action-setup@v5.0.0
+      - uses: actions/setup-node@v7.0.0
+        with:
+          node-version: 24
+      - name: Install (immutable)
+        shell: pwsh
+        run: pnpm install --frozen-lockfile
+      - name: Run the oxlint contract suite
+        shell: pwsh
+        run: pnpm exec vitest run scripts/oxlint-contract.spec.ts --reporter=verbose 2>&1 | Tee-Object -FilePath contract.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: oxlint-contract
+          path: contract.log
