@@ -875,7 +875,12 @@ describe('headless stream-json snapshots', () => {
       // work that teardown may cancel and retry, so its count is not contractual.
       const recorded = describeRequests(server.requests)
       expect(server.paths.filter(path => path !== '/v1/messages'), recorded).toEqual([])
-      expect(server.requests.filter(request => request['max_tokens'] === 256_000), recorded).toHaveLength(1)
+      const agentRequests = server.requests.filter(request => request['max_tokens'] === 256_000)
+      expect(agentRequests.length, recorded).toBeGreaterThanOrEqual(1)
+      // A retried transport re-sends the same conversation, so the agent bodies
+      // must agree; a second distinct turn would carry the earlier reply.
+      const agentConversations = new Set(agentRequests.map(request => JSON.stringify(request['messages'] ?? null)))
+      expect(agentConversations.size, recorded).toBe(1)
       expect(server.requests.filter(isTitleRequest).length, recorded).toBeGreaterThanOrEqual(1)
       const agentRequest = server.requests.find(request => request.max_tokens === 256_000)
       const titleRequest = server.requests.find(isTitleRequest)
