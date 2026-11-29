@@ -10,6 +10,7 @@ import {
   formatGateResultReason,
   gatesForMode,
   parsePidPpidLines,
+  selectGates,
   runGate,
   runGateWithRetry,
   runGates,
@@ -29,6 +30,41 @@ beforeEach(() => {
   vi.stubEnv('DSH_CLI_HELP_CONCURRENCY', undefined)
 })
 afterEach(() => vi.unstubAllEnvs())
+
+describe('selectGates', () => {
+  /** One gate with the fields the selector reads. */
+  function fixture(id: string, extra: Partial<Gate> = {}): Gate {
+    return { id, label: id, displayCommand: id, command: 'true', args: [], ...extra }
+  }
+
+  it('returns every gate when neither selector is set', () => {
+    const gates = [fixture('build'), fixture('web-snapshot', { needs: ['build'] })]
+    expect(selectGates(gates, {}).map(gate => gate.id)).toEqual(['build', 'web-snapshot'])
+  })
+
+  it('keeps the named gates and pulls in the prerequisites they need', () => {
+    const gates = [fixture('build'), fixture('publint', { needs: ['build'] }), fixture('web-snapshot', { needs: ['build'], after: ['publint'] })]
+    const selected = selectGates(gates, { DSH_GATE_ONLY: 'web-snapshot' })
+    expect(selected.map(gate => gate.id)).toEqual(['build', 'web-snapshot'])
+    expect(selected.at(-1)?.after).toBeUndefined()
+  })
+
+  it('drops a skipped gate without touching the gates that remain', () => {
+    const gates = [fixture('build'), fixture('web-snapshot', { needs: ['build'] })]
+    const selected = selectGates(gates, { DSH_GATE_SKIP: 'web-snapshot' })
+    expect(selected.map(gate => gate.id)).toEqual(['build'])
+  })
+
+  it('rejects a selector naming a gate this aggregate does not carry', () => {
+    expect(() => selectGates([fixture('build')], { DSH_GATE_ONLY: 'nope' }))
+      .toThrow(/does not carry/u)
+  })
+
+  it('rejects a selector that removes every gate', () => {
+    expect(() => selectGates([fixture('build')], { DSH_GATE_SKIP: 'build' }))
+      .toThrow(/removed every gate/u)
+  })
+})
 
 /**
  * Capture output a gate streams through runGate's streamOutput path.
