@@ -1,0 +1,38 @@
+name: Temporary Windows ACL product repro
+
+on:
+  push:
+    branches:
+      - verify/acl-repro
+
+permissions:
+  contents: read
+
+jobs:
+  repro:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - name: Enable Developer Mode (symlink support)
+        shell: pwsh
+        run: >-
+          reg add "HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\AppModelUnlock"
+          /t REG_DWORD /f /v "AllowDevelopmentWithoutDevLicense" /d "1"
+      - uses: pnpm/action-setup@v5.0.0
+      - uses: actions/setup-node@v7.0.0
+        with:
+          node-version: 24
+      - name: Install (immutable)
+        shell: pwsh
+        run: pnpm install --frozen-lockfile
+      - name: Materialize the real workspace grant and read it back
+        shell: pwsh
+        run: pnpm exec tsx scripts/acl-repro.ts 2>&1 | Tee-Object -FilePath acl-repro.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: acl-repro
+          path: acl-repro.log
