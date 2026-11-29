@@ -109,8 +109,20 @@ type StubMode =
   | 'exit-after-send'
   | 'prompt-collision'
 
-const START_PATTERN = /__DSH_PERSISTENT_PWSH_START_[^_]+(?:-[^_]+)*__/
-const END_PATTERN = /__DSH_PERSISTENT_PWSH_END_[^:]+:/
+/**
+ * Read the nonce the wrapper prints from the submitted command text.
+ *
+ * The tool emits each marker as a runtime concatenation (`('<first>' + '<second>')`)
+ * so the PSReadLine echo carries only fragments; evaluating that expression
+ * yields the value PowerShell writes, which is the anchor the tool extracts.
+ * @param sent - the wrapper text submitted to the terminal.
+ * @param kind - which nonce to read.
+ * @returns the printed nonce, or undefined when the text carries none.
+ */
+function submittedMarker(sent: string, kind: 'START' | 'END'): string | undefined {
+  const fragments = new RegExp(`'(__DSH_PERSISTENT_PWSH_${kind}_[^']*)' \\+ '([^']*)'`).exec(sent)
+  return fragments === null ? undefined : fragments[1] + fragments[2]
+}
 
 class StubTerminalSession implements TerminalBackendSession {
   readonly motd = 'stub> '
@@ -137,8 +149,8 @@ class StubTerminalSession implements TerminalBackendSession {
     if (this.mode === 'wait-for-abort' || this.mode === 'end-on-abort') {
       const done = new Promise<ReturnType<StubTerminalSession['result']>>((resolve) => {
         request.signal?.addEventListener('abort', () => {
-          const start = START_PATTERN.exec(request.text)?.[0]
-          const end = END_PATTERN.exec(request.text)?.[0]
+          const start = submittedMarker(request.text, 'START')
+          const end = submittedMarker(request.text, 'END')
           const output = this.mode === 'end-on-abort'
             ? `${start ?? ''}\ninterrupted\n${end ?? ''}130\n${this.motd}`
             : 'partial output'
@@ -155,7 +167,7 @@ class StubTerminalSession implements TerminalBackendSession {
     }
     if (this.mode === 'prompt-after-idle') {
       if (request.text.length > 0) {
-        const start = START_PATTERN.exec(request.text)?.[0]
+        const start = submittedMarker(request.text, 'START')
         const output = `${start ?? ''}\npartial syntax output\n`
         this.scrollback += output
         return this.operation(Promise.resolve(this.result(output, 'inferred_idle')))
@@ -172,8 +184,8 @@ class StubTerminalSession implements TerminalBackendSession {
     }
     const sent = request.text.length > 0 ? request.text : this.pendingText
     this.pendingText = ''
-    const start = START_PATTERN.exec(sent)?.[0]
-    const end = END_PATTERN.exec(sent)?.[0]
+    const start = submittedMarker(sent, 'START')
+    const end = submittedMarker(sent, 'END')
     if (this.mode === 'with-echo') {
       // The PSReadLine echo renders the submitted wrapper before the real
       // markers; the tool must strip it from the captured result.
