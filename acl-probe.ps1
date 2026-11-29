@@ -1,6 +1,7 @@
 $ErrorActionPreference = 'Continue'
+Write-Host ('os=' + [Environment]::OSVersion.Version + ' product=' + (Get-CimInstance Win32_OperatingSystem).Caption + ' build=' + (Get-CimInstance Win32_OperatingSystem).BuildNumber)
 Add-Type -Namespace P -Name F -MemberDefinition @'
-[DllImport("kernel32.dll", SetErrorMode=0, SetLastError=true, CharSet=CharSet.Unicode, EntryPoint="CreateFileW")]
+[DllImport("kernel32.dll", SetLastError=true, CharSet=CharSet.Unicode, EntryPoint="CreateFileW")]
 public static extern IntPtr CreateFileW(string n, uint a, uint s, IntPtr sa, uint d, uint f, IntPtr t);
 [DllImport("kernel32.dll", SetLastError=true)]
 public static extern bool CloseHandle(IntPtr h);
@@ -10,47 +11,42 @@ function TryOpen([string]$label, [string]$path, [uint32]$access) {
   if ($h -eq [IntPtr]::new(-1)) { $e = [Runtime.InteropServices.Marshal]::GetLastWin32Error(); "$label`: DENIED (err=$e)" }
   else { [void][P.F]::CloseHandle($h); "$label`: OK" }
 }
-function Deny([string]$path) {
+function AddDeny([string]$path, [string]$sid, $rights, $inheritance) {
   $acl = Get-Acl $path
-  $acl.AddAccessRule([System.Security.AccessControl.FileSystemAccessRule]::new('Everyone',
-    [System.Security.AccessControl.FileSystemRights]'DeleteSubdirectoriesAndFiles',
-    [System.Security.AccessControl.InheritanceFlags]'ContainerInherit',
-    [System.Security.AccessControl.PropagationFlags]'None',
-    [System.Security.AccessControl.AccessControlType]'Deny'))
+  $acl.AddAccessRule([System.Security.AccessControl.FileSystemAccessRule]::new($sid, $rights, $inheritance, [System.Security.AccessControl.PropagationFlags]::None, [System.Security.AccessControl.AccessControlType]::Deny))
   Set-Acl -Path $path -AclObject $acl
 }
-$base = Join-Path $env:TEMP ('acl-probe4-' + [guid]::NewGuid().ToString('N'))
+$base = Join-Path $env:TEMP ('acl-probe5-' + [guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path $base -Force | Out-Null
 
-Write-Host '==== C1: child created AFTER the parent deny ===='
-$r1 = Join-Path $base 'c1'
-New-Item -ItemType Directory -Path $r1 -Force | Out-Null
-Deny $r1
-$c1 = Join-Path $r1 'child'
-New-Item -ItemType Directory -Path $c1 -Force | Out-Null
-icacls $c1 | Write-Host
-Write-Host ('protected=' + (Get-Acl $c1).AreAccessRulesProtected)
-TryOpen 'C1 GENERIC_ALL' $c1 0x10000000
-TryOpen 'C1 DELETE_CHILD' $c1 0x40
+Write-Host '==== A: inherited deny FILE_ADD_FILE (0x2), container-inherit ===='
+$a = Join-Path $base 'a'; New-Item -ItemType Directory -Path $a | Out-Null
+AddDeny $a 'Everyone' ([System.Security.AccessControl.FileSystemRights]'WriteData') ([System.Security.AccessControl.InheritanceFlags]'ContainerInherit')
+$ac = Join-Path $a 'child'; New-Item -ItemType Directory -Path $ac | Out-Null
+Write-Host ('A child sddl=' + (Get-Acl $ac).Sddl)
+icacls $ac | Write-Host
+TryOpen 'A8 child 0x2 (ADD_FILE)' $ac 0x2
+TryOpen 'A child GENERIC_ALL' $ac 0x10000000
 
-Write-Host '==== C2: existing child, then /reset inheritance after the parent deny ===='
-$r2 = Join-Path $base 'c2'
-New-Item -ItemType Directory -Path $r2 -Force | Out-Null
-$c2 = Join-Path $r2 'child'
-New-Item -ItemType Directory -Path $c2 -Force | Out-Null
-Deny $r2
-icacls $c2 | Write-Host
-Write-Host ('protected-before-reset=' + (Get-Acl $c2).AreAccessRulesProtected)
-TryOpen 'C2 GENERIC_ALL before reset' $c2 0x10000000
-icacls $c2 /reset | Out-Null
-icacls $c2 | Write-Host
-Write-Host ('protected-after-reset=' + (Get-Acl $c2).AreAccessRulesProtected)
-TryOpen 'C2 GENERIC_ALL after reset' $c2 0x10000000
-TryOpen 'C2 DELETE_CHILD after reset' $c2 0x40
+Write-Host '==== B: inherited deny WRITE_DAC (0x40000), container-inherit ===='
+$b = Join-Path $base 'b'; New-Item -ItemType Directory -Path $b | Out-Null
+AddDeny $b 'Everyone' ([System.Security.AccessControl.FileSystemRights]'ChangePermissions') ([System.Security.AccessControl.InheritanceFlags]'ContainerInherit')
+$bc = Join-Path $b 'child'; New-Item -ItemType Directory -Path $bc | Out-Null
+Write-Host ('B child sddl=' + (Get-Acl $bc).Sddl)
+TryOpen 'B child 0x40000 (WRITE_DAC)' $bc 0x40000
 
-Write-Host '==== C3: parent deny propagation flags as written ===='
-$r3 = Join-Path $base 'c3'
-New-Item -ItemType Directory -Path $r3 -Force | Out-Null
-Deny $r3
-icacls $r3 | Write-Host
-Write-Host ('protected-root=' + (Get-Acl $r3).AreAccessRulesProtected)
+Write-Host '==== C: icacls-authored inherited deny FILE_DELETE_CHILD ===='
+$c = Join-Path $base 'c'; New-Item -ItemType Directory -Path $c | Out-Null
+icacls $c /deny '*S-1-1-0:(CI)(DC)' | Out-Null
+$cc = Join-Path $c 'child'; New-Item -ItemType Directory -Path $cc | Out-Null
+Write-Host ('C parent sddl=' + (Get-Acl $c).Sddl)
+Write-Host ('C child sddl=' + (Get-Acl $cc).Sddl)
+TryOpen 'C child 0x40 (DELETE_CHILD)' $cc 0x40
+TryOpen 'C child GENERIC_ALL' $cc 0x10000000
+
+Write-Host '==== D: icacls-authored explicit deny on the child ===='
+$d = Join-Path $base 'd'; New-Item -ItemType Directory -Path $d | Out-Null
+$dc = Join-Path $d 'child'; New-Item -ItemType Directory -Path $dc | Out-Null
+icacls $dc /deny '*S-1-1-0:(DC)' | Out-Null
+Write-Host ('D child sddl=' + (Get-Acl $dc).Sddl)
+TryOpen 'D child 0x40 (DELETE_CHILD)' $dc 0x40
