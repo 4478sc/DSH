@@ -5,6 +5,12 @@ const responses = [
   { token: 'PWSH_FAIL', code: 7 },
 ]
 
+/** Read a completion marker from the wrapper's runtime concatenation. */
+function marker(text, kind) {
+  const fragments = new RegExp(`'(__DSH_PERSISTENT_PWSH_${kind}_[^']*)' \\+ '([^']*)'`).exec(text)
+  return fragments === null ? undefined : fragments[1] + fragments[2]
+}
+
 class SnapshotSession {
   motd = 'dsh> '
   statusValue = { kind: 'running' }
@@ -16,8 +22,8 @@ class SnapshotSession {
     if (!response || !request.submit || !request.text.includes(`[Console]::Out.Write('  ${response.token}  ')`)) {
       throw new Error('unexpected padded-completion snapshot command')
     }
-    const start = /__DSH_PERSISTENT_PWSH_START_[a-f0-9-]+__/.exec(request.text)?.[0]
-    const end = /__DSH_PERSISTENT_PWSH_END_[a-f0-9-]+:/.exec(request.text)?.[0]
+    const start = marker(request.text, 'START')
+    const end = marker(request.text, 'END')
     if (!start || !end) throw new Error('padded-completion snapshot requires the actual command markers')
     const viewport = `${request.text}\r\n${start}\r\n  ${response.token}  ${end}${response.code}  \r\n${this.motd}`
     this.scrollback += viewport
