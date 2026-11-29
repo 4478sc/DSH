@@ -106,6 +106,7 @@ type StubMode =
   | 'empty-page-after-latest'
   | 'paged-scrollback'
   | 'with-echo'
+  | 'deferred-completion'
   | 'exit-after-send'
   | 'prompt-collision'
 
@@ -232,6 +233,17 @@ class StubTerminalSession implements TerminalBackendSession {
     if (this.mode === 'end-only') {
       const output = `recovered output\n${end ?? ''}0\n${this.motd}`
       this.scrollback += output
+      return this.operation(Promise.resolve(this.result(output, 'stdin_read')))
+    }
+    if (this.mode === 'deferred-completion') {
+      // The console host can flush the completion line after the send already
+      // settled on the shell's stdin wait; the tool must keep polling briefly
+      // instead of attributing this tail to the next command.
+      const output = `${start ?? ''}\nhello from stub\n`
+      this.scrollback += output
+      this.mode = 'normal'
+      const tail = `${end ?? ''}0\n${this.motd}`
+      setTimeout(() => { this.scrollback += tail }, 40)
       return this.operation(Promise.resolve(this.result(output, 'stdin_read')))
     }
     const commandOutput = this.mode === 'large'
@@ -599,6 +611,16 @@ describe('tool-pwsh-persistent', () => {
     // The backend owns the prompt text, so the fallback retains it verbatim.
     expect(result.endsWith('stub> ')).toBe(true)
     expect(result).not.toContain('DSH_PERSISTENT_PWSH_START')
+  })
+
+  it('waits for the completion the console host flushes after a stdin_read settle', async () => {
+    const { ctx, owner, stub } = await setup({ backendType: 'stub' })
+    await call(ctx, owner, 'warm up')
+    const session = stub.sessions[0]!
+    session.mode = 'deferred-completion'
+    session.scrollback = ''
+
+    expect(text(await call(ctx, owner, 'deferred completion'))).toBe('hello from stub')
   })
 
   it('does not attribute old scrollback truncation to a complete current command', async () => {

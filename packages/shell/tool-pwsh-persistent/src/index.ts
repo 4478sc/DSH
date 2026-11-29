@@ -169,6 +169,39 @@ function partialOutput(
   }
 }
 
+const COMPLETION_DELIVERY_GRACE_MS = 250
+
+/**
+ * Wait a bounded grace for a completion the shell already wrote.
+ *
+ * A `stdin_read` settle proves the shell blocks on its terminal, not that every
+ * byte written before that read reached this process: the console host can
+ * flush the trailing end-marker line after the settle is observed. Polling the
+ * same scrollback keeps the extraction from attributing a previous command's
+ * tail to the current one.
+ * @param ctx - plugin context carrying the owner-scoped terminals.
+ * @param owner - the agent that owns the shell.
+ * @param id - the terminal session of that shell.
+ * @param marker - this command's completion markers.
+ * @param wrapper - the submitted wrapper the extraction strips.
+ * @returns the retained scrollback and the completion it now proves, if any.
+ */
+async function awaitDeliveredCompletion(
+  ctx: Context,
+  owner: Agent,
+  id: TerminalSessionId,
+  marker: CommandMarkers,
+  wrapper: string,
+): Promise<{ snapshot: RetainedOutput; complete: CapturedOutput | undefined }> {
+  const deadlineMs = Date.now() + COMPLETION_DELIVERY_GRACE_MS
+  for (;;) {
+    const snapshot = retainedScrollback(ctx, owner, id)
+    const complete = commandOutput(snapshot, marker, wrapper)
+    if (complete !== undefined || Date.now() >= deadlineMs) return { snapshot, complete }
+    await pause()
+  }
+}
+
 async function pause(): Promise<void> {
   await new Promise(resolve => setTimeout(resolve, POLL_INTERVAL_MS))
 }
@@ -408,11 +441,16 @@ async function executeCommand(
     // shell, or an interactive child. Return what was captured instead of
     // spinning until the command deadline.
     if (result.waitReason === 'stdin_read') {
-      const snapshot = retainedScrollback(ctx, owner, id, latest)
-      return renderCaptured(
-        partialOutput(snapshot, marker, wrapped, fallback, fallbackTruncated),
-        config.maxOutputChars,
-      )
+      const { snapshot, complete } = await awaitDeliveredCompletion(ctx, owner, id, marker, wrapped)
+      if (complete !== undefined) return renderCaptured(complete, config.maxOutputChars)
+      // A torn completion still needs the follow-up send that observes the
+      // status digits; returning partial output now would drop them.
+      if (!snapshot.text.includes(marker.end)) {
+        return renderCaptured(
+          partialOutput(snapshot, marker, wrapped, fallback, fallbackTruncated),
+          config.maxOutputChars,
+        )
+      }
     }
     await pause()
   }
