@@ -107,6 +107,7 @@ type StubMode =
   | 'paged-scrollback'
   | 'with-echo'
   | 'deferred-completion'
+  | 'exit-during-grace'
   | 'exit-after-send'
   | 'prompt-collision'
 
@@ -205,6 +206,16 @@ class StubTerminalSession implements TerminalBackendSession {
       this.statusValue = { kind: 'exited', exitCode: 9, signal: null }
       this.throwOnSend = true
       return this.operation(Promise.resolve(settled))
+    }
+    if (this.mode === 'exit-during-grace') {
+      // The wrapper starts, then the shell exits before printing the completion
+      // line; the settle still reported a live shell because the prompt that
+      // preceded the write arrived after it.
+      const output = `${start ?? ''}\n`
+      this.scrollback += output
+      this.statusValue = { kind: 'exited', exitCode: 3, signal: null }
+      this.throwOnSend = true
+      return this.operation(Promise.resolve(this.result(output, 'stdin_read')))
     }
     if (this.mode === 'incremental-fallback') {
       const incremental = `${start ?? ''}\nincrement\n${this.motd}`
@@ -621,6 +632,18 @@ describe('tool-pwsh-persistent', () => {
     session.scrollback = ''
 
     expect(text(await call(ctx, owner, 'deferred completion'))).toBe('hello from stub')
+  })
+
+  it('reports a shell exit that lands after the stdin_read settle', async () => {
+    const { ctx, owner, stub } = await setup({ backendType: 'stub' })
+    await call(ctx, owner, 'warm up')
+    const session = stub.sessions[0]!
+    session.mode = 'exit-during-grace'
+
+    const result = text(await call(ctx, owner, 'exit'))
+    expect(result).toContain('[shell exited: code 3]')
+    expect(result).toContain('next pwsh call starts from the workspace')
+    expect(session.closed).toContain('persistent pwsh shell exited')
   })
 
   it('does not attribute old scrollback truncation to a complete current command', async () => {
