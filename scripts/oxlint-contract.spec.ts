@@ -1,7 +1,9 @@
 /**
  * Executable lint checks use private copies of repository sources and configuration.
  * Process-spawning cases set Vitest's case timeout to 90 seconds, including
- * plain local runs without a CI override. Configuration-only cases keep the default.
+ * plain local runs without a CI override. The workspace copy hooks allow longer:
+ * compiling the private tree is pure I/O and slowest on a loaded Windows runner.
+ * Configuration-only cases keep the default.
  */
 import { spawnSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
@@ -36,11 +38,13 @@ beforeAll(async () => {
   }
   await symlink(join(sourceRepositoryRoot, 'node_modules'), join(repositoryRoot, 'node_modules'),
     process.platform === 'win32' ? 'junction' : 'dir')
-}, 90_000)
+}, 180_000)
 
 afterAll(async () => {
-  if (repositoryRoot !== '') await rm(repositoryRoot, { recursive: true, force: true })
-}, 90_000)
+  // Windows releases the copied tree slightly after the last child exits, so a
+  // single rm can fail with ENOTEMPTY while a directory empties underneath it.
+  if (repositoryRoot !== '') await rm(repositoryRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 })
+}, 180_000)
 const oxlintCli = fileURLToPath(new URL('../node_modules/oxlint/bin/oxlint', import.meta.url))
 const tsxCli = fileURLToPath(new URL('../node_modules/tsx/dist/cli.mjs', import.meta.url))
 
