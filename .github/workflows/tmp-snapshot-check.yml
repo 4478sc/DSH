@@ -1,0 +1,42 @@
+name: Temporary snapshot playback verification
+
+on:
+  push:
+    branches:
+      - verify/snapshot-check
+
+permissions:
+  contents: read
+
+jobs:
+  replay:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - name: Use runner-owned temporary storage
+        run: echo "TMPDIR=${{ runner.temp }}" >> "$GITHUB_ENV"
+      - uses: pnpm/action-setup@v5.0.0
+      - uses: actions/setup-node@v7.0.0
+        with:
+          node-version: 24
+      - run: pnpm install --frozen-lockfile
+      - run: bash scripts/prepare-ci-bubblewrap.sh
+      - run: pnpm run build:native-system
+      - name: Replay the stagehand snapshot
+        run: |
+          set -o pipefail
+          pnpm run test:snapshot -- -t 'replays browser-use-stagehand-native' 2>&1 | tee stagehand.log
+      - name: Replay the pwsh padded-completion snapshot
+        run: |
+          set -o pipefail
+          pnpm run test:snapshot -- -t 'replays persistent-pwsh-padded-completion' 2>&1 | tee pwshsnap.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: snapshot-check
+          path: |
+            stagehand.log
+            pwshsnap.log
