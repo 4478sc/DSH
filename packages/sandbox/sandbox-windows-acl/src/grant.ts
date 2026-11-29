@@ -20,7 +20,11 @@ import type { NativePtr, Win32Bindings } from './ffi.ts'
 import { makeWellKnownSid } from './token.ts'
 import * as abi from './win32-abi.ts'
 
-/** First directory directly under `root`, or undefined when it has none. @param root - the granted directory. @returns the first child directory path. */
+/**
+ * First directory directly under `root`, or undefined when it has none.
+ * @param root - the granted directory.
+ * @returns the first child directory path.
+ */
 function firstSubdirectory(root: string): string | undefined {
   let entries
   try {
