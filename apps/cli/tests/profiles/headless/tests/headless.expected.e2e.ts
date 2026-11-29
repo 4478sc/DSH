@@ -112,9 +112,13 @@ async function deepseekDefaultsServer(
       response.writeHead(200, { 'content-type': 'text/event-stream' })
       let keepAlives = 3
       const write = (): void => {
-        // One-shot teardown may cancel background title work after the main response.
-        if (keepAlives-- > 0
-          || (options.waitForTitleRequest === true && !requests.some(isTitleRequest))) {
+        // Only the compatibility fixtures hold the stream open, where the title
+        // request must arrive before the reply. A plain run answers at once: the
+        // three-keep-alive preamble used to delay the first event by ~240 ms, and
+        // a loaded runner can stretch that past the client's stream deadline,
+        // which retries the request and records a third POST.
+        if (options.waitForTitleRequest === true
+          && (keepAlives-- > 0 || !requests.some(isTitleRequest))) {
           response.write(': keep-alive\n\n')
           timer = setTimeout(write, 60)
           return
@@ -860,8 +864,8 @@ describe('headless stream-json snapshots', () => {
       })
 
       expect(result.stderr).toBe('')
-      expect(server.requests).toHaveLength(2)
-      expect(server.paths).toEqual(['/v1/messages', '/v1/messages'])
+      expect(server.paths, 'recorded request paths').toEqual(['/v1/messages', '/v1/messages'])
+      expect(server.requests, `recorded request paths: ${server.paths.join(', ')}`).toHaveLength(2)
       const agentRequest = server.requests.find(request => request.max_tokens === 256_000)
       const titleRequest = server.requests.find(isTitleRequest)
       expect(titleRequest?.max_tokens).toBe(TITLE_MAX_TOKENS)
