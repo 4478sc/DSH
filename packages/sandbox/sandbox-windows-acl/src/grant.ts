@@ -25,10 +25,10 @@ function firstSubdirectory(root: string): string | undefined {
   let entries
   try {
     entries = readdirSync(root, { withFileTypes: true })
-  } catch (error: unknown) {
-    // An unlistable root has no child to verify; the root-level deny stands.
-    if (error instanceof Error) return undefined
-    throw error
+  } catch {
+    // A root that cannot be listed (missing, or denied) has no child to
+    // verify, and the root-level deny already stands.
+    return undefined
   }
   for (const entry of entries) {
     if (entry.isDirectory()) return join(root, entry.name)

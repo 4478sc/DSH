@@ -92,6 +92,23 @@ describe.skipIf(!isWin32)('AclWriteGrant (server-side materialization)', () => {
     }
   })
 
+  it('materializes the deny for a directory created after the grant', () => {
+    const dir = scratch()
+    const grant = AclWriteGrant.create('S-1-4-9000-81')
+    try {
+      grant.add(dir, true)
+      const late = join(dir, 'late')
+      mkdirSync(late)
+      // The new child carries its own FullControl allow, so the inherited deny
+      // is shadowed again; the second grant re-walks and leaves the root's
+      // existing explicit ACE untouched.
+      grant.add(dir, true)
+      expect(fullControlOpenDenied(late)).toBe(true)
+    } finally {
+      grant.dispose()
+    }
+  })
+
   it('two grants with different SIDs coexist and revoke independently', () => {
     const dir = scratch()
     const grantA = AclWriteGrant.create('S-1-4-9000-78')
