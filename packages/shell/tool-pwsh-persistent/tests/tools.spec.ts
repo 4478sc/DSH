@@ -95,6 +95,7 @@ type StubMode =
   | 'large'
   | 'nonzero'
   | 'torn-status'
+  | 'torn-stdin-read'
   | 'finish-torn-status'
   | 'status-tail'
   | 'continue-status-tail'
@@ -238,6 +239,15 @@ class StubTerminalSession implements TerminalBackendSession {
       this.scrollback += output
       this.mode = 'finish-torn-status'
       return this.operation(Promise.resolve(this.result(output, 'inferred_idle')))
+    }
+    if (this.mode === 'torn-stdin-read') {
+      // The same torn completion, but the settle reports the shell's stdin wait
+      // instead of inferred idle, so the tool reaches its stdin_read branch with
+      // the end marker already visible.
+      const output = `${start ?? ''}\nhello from stub\n${end ?? ''}`
+      this.scrollback += output
+      this.mode = 'finish-torn-status'
+      return this.operation(Promise.resolve(this.result(output, 'stdin_read')))
     }
     if (this.mode === 'finish-torn-status') {
       const output = `7\n${this.motd}`
@@ -635,6 +645,15 @@ describe('tool-pwsh-persistent', () => {
     session.scrollback = ''
 
     expect(text(await call(ctx, owner, 'deferred completion'))).toBe('hello from stub')
+  })
+
+  it('keeps the follow-up send when the torn completion settles on a stdin wait', async () => {
+    const { ctx, owner, stub } = await setup({ backendType: 'stub', maxOutputChars: 1_000 })
+    await call(ctx, owner, 'warm up')
+    stub.sessions[0]!.mode = 'torn-stdin-read'
+    stub.sessions[0]!.scrollback = ''
+
+    expect(text(await call(ctx, owner, 'torn stdin'))).toBe('hello from stub\n[exit code: 7]')
   })
 
   it('reports a shell exit that lands after the stdin_read settle', async () => {
