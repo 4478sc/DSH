@@ -25,6 +25,7 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: bash scripts/prepare-ci-bubblewrap.sh
       - run: pnpm run build:native-system
+      - run: pnpm run build:artifacts
       - name: Replay the stagehand snapshot
         run: |
           set -o pipefail
