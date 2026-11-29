@@ -1,0 +1,26 @@
+name: Temporary Windows ACL environment probe
+
+on:
+  push:
+    branches:
+      - verify/acl-probe
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - name: Probe the caller token, ACE inheritance, and deny behavior
+        shell: pwsh
+        run: ./acl-probe.ps1 2>&1 | Tee-Object -FilePath acl-probe.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: acl-probe
+          path: acl-probe.log
