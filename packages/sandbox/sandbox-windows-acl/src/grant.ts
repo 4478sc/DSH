@@ -174,13 +174,11 @@ export class AclWriteGrant {
     const handle = this.api.createFileW(
       path, abi.GENERIC_ALL, 7, null, abi.OPEN_EXISTING, abi.FILE_FLAG_BACKUP_SEMANTICS, null,
     )
-    if (isInvalidHandle(handle)) {
-      const code = this.api.getLastError()
-      if (code === abi.ERROR_ACCESS_DENIED) return true
-      throw new Error(`CreateFileW(${path}) failed with Win32 error ${code}`)
+    if (!isInvalidHandle(handle)) {
+      this.api.closeHandle(handle)
+      return false
     }
-    this.api.closeHandle(handle)
-    return false
+    return this.api.getLastError() === abi.ERROR_ACCESS_DENIED
   }
 
   /** Every directory currently carrying the grant, in grant order. */
