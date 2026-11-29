@@ -122,7 +122,7 @@ type StubMode =
  */
 function submittedMarker(sent: string, kind: 'START' | 'END'): string | undefined {
   const fragments = new RegExp(`'(__DSH_PERSISTENT_PWSH_${kind}_[^']*)' \\+ '([^']*)'`).exec(sent)
-  return fragments === null ? undefined : fragments[1] + fragments[2]
+  return fragments?.slice(1, 3).join('')
 }
 
 class StubTerminalSession implements TerminalBackendSession {
