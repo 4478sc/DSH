@@ -92,18 +92,18 @@ describe.skipIf(!isWin32)('AclWriteGrant (server-side materialization)', () => {
     }
   })
 
-  it('materializes the deny for a directory created after the grant', () => {
+  it('materializes the deny when an explicit allow shadows the inherited one', () => {
     const dir = scratch()
+    const child = join(dir, 'child')
+    mkdirSync(child)
     const grant = AclWriteGrant.create('S-1-4-9000-81')
     try {
+      // An explicit Everyone FullControl is ordered before the inherited deny,
+      // so this child opens until the grant writes the deny explicitly. The
+      // walk also meets the root, which already carries that ACE.
+      spawnSync('icacls', [child, '/grant', '*S-1-1-0:(F)'], { encoding: 'utf8' })
       grant.add(dir, true)
-      const late = join(dir, 'late')
-      mkdirSync(late)
-      // The new child carries its own FullControl allow, so the inherited deny
-      // is shadowed again; the second grant re-walks and leaves the root's
-      // existing explicit ACE untouched.
-      grant.add(dir, true)
-      expect(fullControlOpenDenied(late)).toBe(true)
+      expect(fullControlOpenDenied(child)).toBe(true)
     } finally {
       grant.dispose()
     }
