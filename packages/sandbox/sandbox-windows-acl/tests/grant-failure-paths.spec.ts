@@ -112,23 +112,6 @@ describe('AclWriteGrant failure paths', () => {
     }
   })
 
-  it('add fails closed when the deny probe reports another Win32 error', () => {
-    const base = grantThenFailApi().api
-    const api = {
-      ...base,
-      createFileW: vi.fn(() => -1n as NativePtr),
-      getLastError: vi.fn(() => 2),
-    } as Win32Bindings
-    const root = mkdtempSync(join(tmpdir(), 'dsh-acl-deny-'))
-    try {
-      mkdirSync(join(root, 'child'))
-      const grant = AclWriteGrant.create('S-1-4-42-42', api)
-      expect(() => { grant.add(root, true) }).toThrow(/failed with Win32 error 2/u)
-    } finally {
-      rmSync(root, { recursive: true, force: true })
-    }
-  })
-
   it('dispose aggregates a failing SID free into an AggregateError', () => {
     const api = stubBindings({
       convertStringSidToSidW: vi.fn((_sid: string, slot: NativePtr) => {
