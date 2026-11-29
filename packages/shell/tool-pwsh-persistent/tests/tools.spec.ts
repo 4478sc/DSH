@@ -95,6 +95,7 @@ type StubMode =
   | 'large'
   | 'nonzero'
   | 'torn-status'
+  | 'torn-stdin-read'
   | 'finish-torn-status'
   | 'status-tail'
   | 'continue-status-tail'
@@ -106,11 +107,25 @@ type StubMode =
   | 'empty-page-after-latest'
   | 'paged-scrollback'
   | 'with-echo'
+  | 'deferred-completion'
+  | 'exit-during-grace'
   | 'exit-after-send'
   | 'prompt-collision'
 
-const START_PATTERN = /__DSH_PERSISTENT_PWSH_START_[^_]+(?:-[^_]+)*__/
-const END_PATTERN = /__DSH_PERSISTENT_PWSH_END_[^:]+:/
+/**
+ * Read the nonce the wrapper prints from the submitted command text.
+ *
+ * The tool emits each marker as a runtime concatenation (`('<first>' + '<second>')`)
+ * so the PSReadLine echo carries only fragments; evaluating that expression
+ * yields the value PowerShell writes, which is the anchor the tool extracts.
+ * @param sent - the wrapper text submitted to the terminal.
+ * @param kind - which nonce to read.
+ * @returns the printed nonce, or undefined when the text carries none.
+ */
+function submittedMarker(sent: string, kind: 'START' | 'END'): string | undefined {
+  const fragments = new RegExp(`'(__DSH_PERSISTENT_PWSH_${kind}_[^']*)' \\+ '([^']*)'`).exec(sent)
+  return fragments?.slice(1, 3).join('')
+}
 
 class StubTerminalSession implements TerminalBackendSession {
   readonly motd = 'stub> '
@@ -137,8 +152,8 @@ class StubTerminalSession implements TerminalBackendSession {
     if (this.mode === 'wait-for-abort' || this.mode === 'end-on-abort') {
       const done = new Promise<ReturnType<StubTerminalSession['result']>>((resolve) => {
         request.signal?.addEventListener('abort', () => {
-          const start = START_PATTERN.exec(request.text)?.[0]
-          const end = END_PATTERN.exec(request.text)?.[0]
+          const start = submittedMarker(request.text, 'START')
+          const end = submittedMarker(request.text, 'END')
           const output = this.mode === 'end-on-abort'
             ? `${start ?? ''}\ninterrupted\n${end ?? ''}130\n${this.motd}`
             : 'partial output'
@@ -155,7 +170,7 @@ class StubTerminalSession implements TerminalBackendSession {
     }
     if (this.mode === 'prompt-after-idle') {
       if (request.text.length > 0) {
-        const start = START_PATTERN.exec(request.text)?.[0]
+        const start = submittedMarker(request.text, 'START')
         const output = `${start ?? ''}\npartial syntax output\n`
         this.scrollback += output
         return this.operation(Promise.resolve(this.result(output, 'inferred_idle')))
@@ -172,8 +187,8 @@ class StubTerminalSession implements TerminalBackendSession {
     }
     const sent = request.text.length > 0 ? request.text : this.pendingText
     this.pendingText = ''
-    const start = START_PATTERN.exec(sent)?.[0]
-    const end = END_PATTERN.exec(sent)?.[0]
+    const start = submittedMarker(sent, 'START')
+    const end = submittedMarker(sent, 'END')
     if (this.mode === 'with-echo') {
       // The PSReadLine echo renders the submitted wrapper before the real
       // markers; the tool must strip it from the captured result.
@@ -190,6 +205,19 @@ class StubTerminalSession implements TerminalBackendSession {
       this.scrollback += output
       const settled = this.result(output, 'inferred_idle')
       this.statusValue = { kind: 'exited', exitCode: 9, signal: null }
+      this.throwOnSend = true
+      return this.operation(Promise.resolve(settled))
+    }
+    if (this.mode === 'exit-during-grace') {
+      // The wrapper starts, then the shell exits before printing the completion
+      // line; the settle still reported a live shell because the prompt that
+      // preceded the write arrived after it.
+      const output = `${start ?? ''}\n`
+      this.scrollback += output
+      // Snapshot the running status into the settled result, then exit: the
+      // settle must not report the exit the tool has to discover afterwards.
+      const settled = this.result(output, 'stdin_read')
+      this.statusValue = { kind: 'exited', exitCode: 3, signal: null }
       this.throwOnSend = true
       return this.operation(Promise.resolve(settled))
     }
@@ -212,6 +240,15 @@ class StubTerminalSession implements TerminalBackendSession {
       this.mode = 'finish-torn-status'
       return this.operation(Promise.resolve(this.result(output, 'inferred_idle')))
     }
+    if (this.mode === 'torn-stdin-read') {
+      // The same torn completion, but the settle reports the shell's stdin wait
+      // instead of inferred idle, so the tool reaches its stdin_read branch with
+      // the end marker already visible.
+      const output = `${start ?? ''}\nhello from stub\n${end ?? ''}`
+      this.scrollback += output
+      this.mode = 'finish-torn-status'
+      return this.operation(Promise.resolve(this.result(output, 'stdin_read')))
+    }
     if (this.mode === 'finish-torn-status') {
       const output = `7\n${this.motd}`
       this.scrollback += output
@@ -220,6 +257,17 @@ class StubTerminalSession implements TerminalBackendSession {
     if (this.mode === 'end-only') {
       const output = `recovered output\n${end ?? ''}0\n${this.motd}`
       this.scrollback += output
+      return this.operation(Promise.resolve(this.result(output, 'stdin_read')))
+    }
+    if (this.mode === 'deferred-completion') {
+      // The console host can flush the completion line after the send already
+      // settled on the shell's stdin wait; the tool must keep polling briefly
+      // instead of attributing this tail to the next command.
+      const output = `${start ?? ''}\nhello from stub\n`
+      this.scrollback += output
+      this.mode = 'normal'
+      const tail = `${end ?? ''}0\n${this.motd}`
+      setTimeout(() => { this.scrollback += tail }, 40)
       return this.operation(Promise.resolve(this.result(output, 'stdin_read')))
     }
     const commandOutput = this.mode === 'large'
@@ -587,6 +635,37 @@ describe('tool-pwsh-persistent', () => {
     // The backend owns the prompt text, so the fallback retains it verbatim.
     expect(result.endsWith('stub> ')).toBe(true)
     expect(result).not.toContain('DSH_PERSISTENT_PWSH_START')
+  })
+
+  it('waits for the completion the console host flushes after a stdin_read settle', async () => {
+    const { ctx, owner, stub } = await setup({ backendType: 'stub' })
+    await call(ctx, owner, 'warm up')
+    const session = stub.sessions[0]!
+    session.mode = 'deferred-completion'
+    session.scrollback = ''
+
+    expect(text(await call(ctx, owner, 'deferred completion'))).toBe('hello from stub')
+  })
+
+  it('keeps the follow-up send when the torn completion settles on a stdin wait', async () => {
+    const { ctx, owner, stub } = await setup({ backendType: 'stub', maxOutputChars: 1_000 })
+    await call(ctx, owner, 'warm up')
+    stub.sessions[0]!.mode = 'torn-stdin-read'
+    stub.sessions[0]!.scrollback = ''
+
+    expect(text(await call(ctx, owner, 'torn stdin'))).toBe('hello from stub\n[exit code: 7]')
+  })
+
+  it('reports a shell exit that lands after the stdin_read settle', async () => {
+    const { ctx, owner, stub } = await setup({ backendType: 'stub' })
+    await call(ctx, owner, 'warm up')
+    const session = stub.sessions[0]!
+    session.mode = 'exit-during-grace'
+
+    const result = text(await call(ctx, owner, 'exit'))
+    expect(result).toContain('[shell exited: code 3]')
+    expect(result).toContain('next pwsh call starts from the workspace')
+    expect(session.closed).toContain('persistent pwsh shell exited')
   })
 
   it('does not attribute old scrollback truncation to a complete current command', async () => {

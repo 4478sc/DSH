@@ -7,7 +7,9 @@
  */
 
 import { describe, expect, it, vi } from 'vitest'
+import { mkdirSync, mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import koffi from 'koffi'
 
 import type { NativePtr, Win32Bindings } from '../src/ffi.ts'
@@ -94,6 +96,20 @@ describe('AclWriteGrant failure paths', () => {
     expect(grant.paths).toEqual(['C:\\granted'])
     failReads()
     expect(() =>{  grant.dispose() }).toThrow(AggregateError)
+  })
+
+  it('add fails closed when the ambient-delete deny still opens the first child', () => {
+    // createFileW hands back a valid handle, so the probe reports the child as
+    // open before and after the materialization walk.
+    const { api } = grantThenFailApi()
+    const root = mkdtempSync(join(tmpdir(), 'dsh-acl-deny-'))
+    try {
+      mkdirSync(join(root, 'child'))
+      const grant = AclWriteGrant.create('S-1-4-42-42', api)
+      expect(() => { grant.add(root, true) }).toThrow(/ambient-delete deny is not effective/u)
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
   })
 
   it('dispose aggregates a failing SID free into an AggregateError', () => {

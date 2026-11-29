@@ -4,7 +4,7 @@ import fs from 'node:fs'
 import process from 'node:process'
 
 import config from './config.json' with { type: 'json' }
-import { api, projectContext } from './github.mjs'
+import { api, projectContext, projectsEnabled } from './github.mjs'
 import {
   parseReferences,
   retainIssueReferences,
@@ -54,6 +54,7 @@ export async function pullRequestSnapshot(number, includeProject = true) {
     labels: pull.labels.map((label) => label.name),
     references: { all: [], resolving: [], related: [] },
     issues: new Map(),
+    ...(projectsEnabled() ? {} : { projectsEnabled: false }),
   }
   if (snapshot.isDraft || ['Bot', 'App'].includes(snapshot.authorType)) return snapshot
   const [reviewRequests, reviews] = await Promise.all([
@@ -64,7 +65,7 @@ export async function pullRequestSnapshot(number, includeProject = true) {
   snapshot.reviewCount = reviews.length
   if (!requiresPullRequestPolicy(snapshot)) return snapshot
   Object.assign(snapshot, await resolvingReferencesSnapshot(number, pull))
-  if (includeProject) {
+  if (includeProject && projectsEnabled()) {
     for (const issueNumber of snapshot.references.resolving) {
       const context = await projectContext(issueNumber)
       snapshot.issues.get(issueNumber).priority = context.item?.priorityValue?.name ?? null
@@ -97,7 +98,7 @@ const EXEMPT_MESSAGE =
 export async function runPullRequestPreflight(event) {
   const pull = await pullRequestSnapshot(event.pull_request.number, false)
   const eligible = requiresPullRequestPolicy(pull)
-  const needsProject = eligible && pull.references.resolving.length > 0
+  const needsProject = projectsEnabled() && eligible && pull.references.resolving.length > 0
   if (process.env.GITHUB_OUTPUT) {
     fs.appendFileSync(
       process.env.GITHUB_OUTPUT,

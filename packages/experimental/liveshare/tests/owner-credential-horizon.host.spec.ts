@@ -17,9 +17,11 @@ import { describe, expect, it, onTestFinished } from 'vitest'
 import type {} from '../src/index.ts'
 import { apply } from '../src/host/share-host.ts'
 
-const START = Date.parse('2026-10-15T00:00:00.000Z')
-const PAST = new Date(START).toISOString()
-const LIVE = new Date(START + 30 * 24 * 60 * 60_000).toISOString()
+// Sample the wall clock once so PAST stays in the past and LIVE keeps the
+// fixture's 30-day spread without depending on the calendar date of the run.
+const NOW = Date.now()
+const PAST = new Date(NOW - 24 * 60 * 60_000).toISOString()
+const LIVE = new Date(Date.parse(PAST) + 30 * 24 * 60 * 60_000).toISOString()
 const STORED_TOKEN = 'stored-payload.stored-signature'
 
 /**

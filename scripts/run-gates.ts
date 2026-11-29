@@ -113,8 +113,89 @@ async function main(args: string[]): Promise<number> {
   const workerEnv = ciWorkerEnvironment(mode, process.env)
   Object.assign(process.env, workerEnv)
   if (Object.keys(workerEnv).length > 0) console.log(`run-gates: worker settings ${JSON.stringify(workerEnv)}`)
-  const gates = gatesForMode(mode)
+  const gates = selectGates(gatesForMode(mode), process.env)
+  // The selectors describe this aggregate only: nested aggregates under a gate
+  // (lint, coverage, doc-sync) run their own complete gate list.
+  delete process.env.DSH_GATE_ONLY
+  delete process.env.DSH_GATE_SKIP
   return runAggregate(mode, gates, defaultConcurrency(mode, gates.length))
+}
+
+/**
+ * Narrow one aggregate to the gates a split job owns.
+ *
+ * `DSH_GATE_ONLY` keeps the named gates and `DSH_GATE_SKIP` drops them; both
+ * take comma-separated gate ids, and an id the aggregate does not carry fails
+ * loud instead of silently running everything. The web browser snapshot gate
+ * runs as its own matrix job on its own machines, so the consumers aggregate
+ * names it in `DSH_GATE_SKIP` and that job names it in `DSH_GATE_ONLY`.
+ * `DSH_GATE_ONLY` pulls in the selected gates' transitive `needs` (the web
+ * snapshot gate reads the artifact build), while ordering-only `after` links
+ * and dependencies of a skipped gate drop away.
+ * @param gates - the aggregate the mode built.
+ * @param env - environment carrying the selectors.
+ * @returns the gates this run executes.
+ */
+export function selectGates(gates: readonly Gate[], env: NodeJS.ProcessEnv): Gate[] {
+  const only = gateIdSet(env.DSH_GATE_ONLY, 'DSH_GATE_ONLY')
+  const skip = gateIdSet(env.DSH_GATE_SKIP, 'DSH_GATE_SKIP')
+  if (only === undefined && skip === undefined) return [...gates]
+  const known = new Set(gates.map(gate => gate.id))
+  for (const [name, ids] of [['DSH_GATE_ONLY', only], ['DSH_GATE_SKIP', skip]] as const) {
+    for (const id of ids ?? []) {
+      if (!known.has(id)) {
+        throw new Error(`run-gates: ${name} names ${JSON.stringify(id)}, which this aggregate does not carry (${[...known].join(', ')}).`)
+      }
+    }
+  }
+  const byId = new Map(gates.map(gate => [gate.id, gate]))
+  const selected = gates.filter(gate => only === undefined || only.has(gate.id))
+  // A named gate still needs its prerequisites: keep their transitive closure.
+  if (only !== undefined) {
+    const pending = [...selected]
+    while (pending.length > 0) {
+      const gate = pending.pop()
+      if (gate === undefined) break
+      for (const id of gate.needs ?? []) {
+        if (selected.some(candidate => candidate.id === id)) continue
+        const dependency = byId.get(id)
+        if (dependency === undefined) {
+          throw new Error(`run-gates: DSH_GATE_ONLY selects ${JSON.stringify(gate.id)}, which needs ${JSON.stringify(id)} — a gate this aggregate does not carry.`)
+        }
+        selected.push(dependency)
+        pending.push(dependency)
+      }
+    }
+  }
+  const kept0 = selected.filter(gate => !(skip?.has(gate.id) ?? false))
+  if (kept0.length === 0) throw new Error('run-gates: the gate selectors removed every gate.')
+  const selectedGates = kept0
+  const kept = new Set(selectedGates.map(gate => gate.id))
+  return selectedGates.map((gate) => {
+    // The spread would carry the original links across, so rebuild the gate
+    // without them and re-add only the ones that survived the selection.
+    const { needs, after, ...rest } = gate
+    const keptNeeds = needs?.filter(id => kept.has(id)) ?? []
+    const keptAfter = after?.filter(id => kept.has(id)) ?? []
+    return {
+      ...rest,
+      ...(keptNeeds.length === 0 ? {} : { needs: keptNeeds }),
+      ...(keptAfter.length === 0 ? {} : { after: keptAfter }),
+    }
+  })
+}
+
+/**
+ * Parse one selector environment value into its gate ids.
+ * @param raw - the environment value.
+ * @param name - the variable name, for the error message.
+ * @returns the named ids, or undefined when the variable is unset.
+ */
+function gateIdSet(raw: string | undefined, name: string): Set<string> | undefined {
+  if (raw === undefined || raw.trim() === '') return undefined
+  const ids = raw.split(',').map(id => id.trim()).filter(id => id !== '')
+  if (ids.length === 0) throw new Error(`run-gates: ${name} carries no gate id.`)
+  return new Set(ids)
 }
 
 /**

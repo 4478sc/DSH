@@ -15,7 +15,7 @@ const runnerPrivatePnpmDestination = /^\$\{\{ runner\.temp \}\}\/setup-pnpm-\$\{
 const nativeWindowsPnpmDestination = '${{ runner.temp }}/setup-pnpm-js-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}'
 
 describe('CI workflow', () => {
-  it('keeps at most eleven worker jobs active across PR workflows while Python runtime targets follow the SDK suite', () => {
+  it('keeps at most thirteen worker jobs active across PR workflows while Python runtime targets follow the SDK suite', () => {
     const ci = loadWorkflow('.github/workflows/ci.yml')
     const ciWindows = loadWorkflow('.github/workflows/ci-windows.yml')
     const ciPython = loadWorkflow('.github/workflows/ci-python.yml')
@@ -44,6 +44,14 @@ describe('CI workflow', () => {
       .filter(([name]) => !['node-compat', 'all-checks-passed'].includes(name))
     for (const [name, job] of ordinaryJobs) {
       if (!isRecord(job)) throw new TypeError(`${name} must define a job`)
+      // The web browser snapshot gate is the one ordinary job that fans out: it
+      // saturates every core of one runner, so two shards on two machines halve
+      // the longest PR gate.
+      if (name === 'node-24-web-snapshot') {
+        expect(job.strategy).toMatchObject({ 'fail-fast': false, matrix: { shard: [1, 2] } })
+        expect(job).not.toHaveProperty('uses')
+        continue
+      }
       expect(job).not.toHaveProperty('strategy')
       expect(job).not.toHaveProperty('uses')
     }
@@ -89,10 +97,12 @@ describe('CI workflow', () => {
     const windowsActive = windowsJobs.length
     // The lint lane owns its own runner, so it raises the ceiling by one; the
     // self-hosted failover pool is still admitted only up to its own limit.
-    const beforeSdk = ordinaryJobs.length + compatibilityLimit + windowsActive + 1
-    const afterSdk = ordinaryJobs.length + compatibilityLimit + windowsActive + Math.max(1, targets.split(',').length)
-    expect(beforeSdk).toBeLessThanOrEqual(11)
-    expect(afterSdk).toBeLessThanOrEqual(11)
+    // The sharded web snapshot job occupies two runners instead of one.
+    const shardLegs = ordinaryJobs.filter(([name]) => name === 'node-24-web-snapshot').length
+    const beforeSdk = ordinaryJobs.length + shardLegs + compatibilityLimit + windowsActive + 1
+    const afterSdk = ordinaryJobs.length + shardLegs + compatibilityLimit + windowsActive + Math.max(1, targets.split(',').length)
+    expect(beforeSdk).toBeLessThanOrEqual(13)
+    expect(afterSdk).toBeLessThanOrEqual(13)
   })
 
   it('keeps the union of required PR verdicts equal to the pre-split blocking set', () => {
@@ -121,6 +131,7 @@ describe('CI workflow', () => {
       'node-24-consumers',
       'node-24-coverage',
       'node-24-lint',
+      'node-24-web-snapshot',
       'node-compat',
       'python-runtime',
       'python-sdk',
@@ -1614,10 +1625,14 @@ describe('Issue lifecycle workflow', () => {
     expect(issueEvents.types).toContain('typed')
     expect(issueEvents.types).toContain('untyped')
     const steps = lifecycleJob.steps.filter(isRecord)
+    const modeStep = steps.find(s => s.id === 'mode')
     const tokenStep = steps.find(s => s.name === 'Create project token')
     const handleStep = steps.find(s => s.name === 'Handle repository event')
-    expect(tokenStep?.if).toBeUndefined()
+    expect(modeStep?.run).toContain('.github/issue-management/config.json')
+    expect(tokenStep?.if).toBe("${{ steps.mode.outputs.projects == 'true' }}")
     expect(handleStep?.if).toBeUndefined()
+    expect(handleStep?.env).toMatchObject({ GH_TOKEN: '${{ steps.app-token.outputs.token || github.token }}' })
+    expect(lifecycle.permissions).toEqual({ contents: 'read', issues: 'write', 'pull-requests': 'read' })
 
     // issue-policy owns PR validation; it is read-only and a real gate.
     const policyPullRequest = workflowEvent(policy, 'pull_request')

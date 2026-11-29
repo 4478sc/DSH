@@ -205,9 +205,10 @@ export function retainIssueReferences(references, issues) {
 /**
  * Validate one Issue with its Project status.
  * @param {{labels: string[], type: string|null, priority: string|null, status: string|null, state: string, stateReason: string|null}} issue Issue snapshot.
+ * @param {boolean} projectsEnabled Whether Project status is part of this deployment's validation.
  * @returns {string[]} Validation errors.
  */
-export function validateIssue(issue) {
+export function validateIssue(issue, projectsEnabled = true) {
   const errors = []
   const status = issue.status
   const invalidLabels = issue.labels.filter(isInvalidIssueLabel)
@@ -216,21 +217,23 @@ export function validateIssue(issue) {
     errors.push(`Issue 不得使用 PR kind 或旧版标签：${invalidLabels.join(', ')}`)
   }
   if (!TYPES.has(issue.type ?? '')) errors.push('Type 必须是五种原生英文 Type 之一')
-  if (!status || !config.statuses.includes(status)) errors.push('Issue 必须在 Project 中且具有合法 Status')
-  if (issue.priority !== null && !PRIORITIES.includes(issue.priority.toLowerCase())) {
-    errors.push('Priority 必须为空或为 P0–P3')
-  }
-  if (status === 'Done' && (issue.state !== 'closed' || issue.stateReason !== 'completed')) {
-    errors.push('Done 必须对应 Completed 关闭原因')
-  }
-  if (
-    status === 'No action' &&
-    (issue.state !== 'closed' || issue.stateReason !== 'not_planned')
-  ) {
-    errors.push('No action 必须对应 Not planned 关闭原因')
-  }
-  if (!['Done', 'No action'].includes(status ?? '') && issue.state !== 'open') {
-    errors.push(`${status} 必须对应开放 Issue`)
+  if (projectsEnabled) {
+    if (!status || !config.statuses.includes(status)) errors.push('Issue 必须在 Project 中且具有合法 Status')
+    if (issue.priority !== null && !PRIORITIES.includes(issue.priority.toLowerCase())) {
+      errors.push('Priority 必须为空或为 P0–P3')
+    }
+    if (status === 'Done' && (issue.state !== 'closed' || issue.stateReason !== 'completed')) {
+      errors.push('Done 必须对应 Completed 关闭原因')
+    }
+    if (
+      status === 'No action' &&
+      (issue.state !== 'closed' || issue.stateReason !== 'not_planned')
+    ) {
+      errors.push('No action 必须对应 Not planned 关闭原因')
+    }
+    if (!['Done', 'No action'].includes(status ?? '') && issue.state !== 'open') {
+      errors.push(`${status} 必须对应开放 Issue`)
+    }
   }
   return errors
 }
@@ -246,7 +249,7 @@ export function isInvalidIssueLabel(label) {
 
 /**
  * Validate PR metadata and its referenced Issues.
- * @param {{authorType: string, labels: string[], references: ReturnType<typeof parseReferences>, issues: Map<number, {priority: string|null}>}} input PR snapshot.
+ * @param {{authorType: string, labels: string[], references: ReturnType<typeof parseReferences>, issues: Map<number, {priority: string|null}>, projectsEnabled?: boolean}} input PR snapshot.
  * @returns {string[]} Validation errors.
  */
 export function validatePullRequest(input) {
@@ -277,6 +280,8 @@ export function validatePullRequest(input) {
   for (const number of input.references.all) {
     if (!input.issues.has(number)) errors.push(`#${number} 不是同仓库 Issue`)
   }
+
+  if (input.projectsEnabled === false) return errors
 
   const resolving = input.references.resolving
     .map((number) => [number, input.issues.get(number)])

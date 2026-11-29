@@ -100,10 +100,10 @@ function main(): void {
       name: `dsh-packed-install-${family.id}`,
       version: '0.0.0',
       private: true,
+      // Foreign-platform tarballs stay available in --from for metadata checks, but npm 11
+      // installs root optionalDependencies backed by local file: tarballs despite --omit=optional.
+      // Listing only compatible tarballs keeps them out of the consumer tree.
       dependencies: Object.fromEntries([...packed].filter(([, entryPacked]) => entryPacked.compatible)
-        .map(([name, entryPacked]) => [name, entryPacked.url])),
-      // Keep foreign-platform metadata local without turning those tarballs into required installations.
-      optionalDependencies: Object.fromEntries([...packed].filter(([, entryPacked]) => !entryPacked.compatible)
         .map(([name, entryPacked]) => [name, entryPacked.url])),
     }, null, 2)}\n`)
 

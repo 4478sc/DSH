@@ -14,7 +14,7 @@ import { describe, expect, it, vi } from 'vitest'
 import type { Mock } from 'vitest'
 import koffi from 'koffi'
 
-import { grantWrite, revokeWrite, withPathLock } from '../src/acl.ts'
+import { grantAmbientDeleteDeny, grantWrite, revokeWrite, withPathLock } from '../src/acl.ts'
 import { allocBytes, ptrAddress } from '../src/ffi.ts'
 import type { NativePtr, Win32Bindings } from '../src/ffi.ts'
 import * as abi from '../src/win32-abi.ts'
@@ -616,6 +616,53 @@ describe('the exact-ACE/exact-label skip and ACL-walk defenses', () => {
     let caught: unknown
     try {
       grantWrite(api, 'C:\\granted', sid, lowSid, world)
+    } catch (error) {
+      caught = error
+    }
+    expect(caught).toBeInstanceOf(Win32Error)
+    expect((caught as Win32Error).api).toBe('LocalFree')
+  })
+
+  it('grantAmbientDeleteDeny skips a directory that already carries the explicit deny', () => {
+    const sid = craftSid(1, 0)
+    const world = craftWorldSid()
+    const setNamedSecurityInfoW = vi.fn(() => 0)
+    const localFree = vi.fn(() => 0n as NativePtr)
+    const api = aclApi({
+      getNamedSecurityInfoW: readStub(craftPair(sid, world, abi.ACCESS_DENIED_ACE_TYPE, abi.FILE_DELETE_CHILD, true, true), null, 6n),
+      setNamedSecurityInfoW,
+      localFree,
+    })
+    grantAmbientDeleteDeny(api, 'C:\granted', world)
+    expect(setNamedSecurityInfoW).not.toHaveBeenCalled()
+    expect(localFree).toHaveBeenCalledTimes(1)
+  })
+
+  it('grantAmbientDeleteDeny skips without freeing when the read owned no descriptor', () => {
+    const sid = craftSid(1, 0)
+    const world = craftWorldSid()
+    const setNamedSecurityInfoW = vi.fn(() => 0)
+    const localFree = vi.fn(() => 0n as NativePtr)
+    const api = aclApi({
+      getNamedSecurityInfoW: readStub(craftPair(sid, world, abi.ACCESS_DENIED_ACE_TYPE, abi.FILE_DELETE_CHILD, true, true), null, null),
+      setNamedSecurityInfoW,
+      localFree,
+    })
+    grantAmbientDeleteDeny(api, 'C:\granted', world)
+    expect(setNamedSecurityInfoW).not.toHaveBeenCalled()
+    expect(localFree).not.toHaveBeenCalled()
+  })
+
+  it('grantAmbientDeleteDeny reports a failed descriptor free on the skip path', () => {
+    const sid = craftSid(1, 0)
+    const world = craftWorldSid()
+    const api = aclApi({
+      getNamedSecurityInfoW: readStub(craftPair(sid, world, abi.ACCESS_DENIED_ACE_TYPE, abi.FILE_DELETE_CHILD, true, true), null, 6n),
+      localFree: vi.fn(() => 1n as NativePtr),
+    })
+    let caught: unknown
+    try {
+      grantAmbientDeleteDeny(api, 'C:\granted', world)
     } catch (error) {
       caught = error
     }

@@ -89,6 +89,21 @@ function quoteForPwsh(value: string): string {
     .replaceAll('\x1b', '`e')
 }
 
+/**
+ * Express a marker literal as a runtime concatenation of two fragments.
+ *
+ * PSReadLine renders the whole input line, so the echoed wrapper carries the
+ * marker source. A runtime expression keeps the complete literal out of that
+ * echo, which lets extraction anchor on the real output even when the echo is
+ * re-rendered or wrapped across terminal rows.
+ * @param value - the full marker literal.
+ * @returns a PowerShell expression whose value equals the literal.
+ */
+function runtimeMarker(value: string): string {
+  const cut = Math.floor(value.length / 2)
+  return `('${value.slice(0, cut)}' + '${value.slice(cut)}')`
+}
+
 function wrapCommand(command: string, marker: CommandMarkers): string {
   // Keep the wrapper on one physical line: PSReadLine renders the echoed
   // input, and a wrapped line would split the echo the extraction strips.
@@ -96,7 +111,7 @@ function wrapCommand(command: string, marker: CommandMarkers): string {
   // regex needs digits immediately after it and the echo continues with
   // quote characters.
   const body = quoteForPwsh(command)
-  return `Write-Output '${marker.start}'; $LASTEXITCODE = $null; $__s = 1; try { Invoke-Expression "${body}"; $__ok = $? } catch { $__ok = $false }; if ($null -ne $LASTEXITCODE) { $__s = [int]$LASTEXITCODE } else { $__s = if ($__ok) { 0 } else { 1 } }; Write-Output ('${marker.end}' + $__s)`
+  return `Write-Output ${runtimeMarker(marker.start)}; $LASTEXITCODE = $null; $__s = 1; try { Invoke-Expression "${body}"; $__ok = $? } catch { $__ok = $false }; if ($null -ne $LASTEXITCODE) { $__s = [int]$LASTEXITCODE } else { $__s = if ($__ok) { 0 } else { 1 } }; Write-Output (${runtimeMarker(marker.end)} + $__s)`
 }
 
 function trimTrailingNewline(text: string): string {
@@ -151,6 +166,39 @@ function partialOutput(
   return {
     text: trimTrailingNewline(beforeEnd.replaceAll(wrapper, '')),
     incomplete: fallbackTruncated || fallbackStart < 0,
+  }
+}
+
+const COMPLETION_DELIVERY_GRACE_MS = 250
+
+/**
+ * Wait a bounded grace for a completion the shell already wrote.
+ *
+ * A `stdin_read` settle proves the shell blocks on its terminal, not that every
+ * byte written before that read reached this process: the console host can
+ * flush the trailing end-marker line after the settle is observed. Polling the
+ * same scrollback keeps the extraction from attributing a previous command's
+ * tail to the current one.
+ * @param ctx - plugin context carrying the owner-scoped terminals.
+ * @param owner - the agent that owns the shell.
+ * @param id - the terminal session of that shell.
+ * @param marker - this command's completion markers.
+ * @param wrapper - the submitted wrapper the extraction strips.
+ * @returns the retained scrollback and the completion it now proves, if any.
+ */
+async function awaitDeliveredCompletion(
+  ctx: Context,
+  owner: Agent,
+  id: TerminalSessionId,
+  marker: CommandMarkers,
+  wrapper: string,
+): Promise<{ snapshot: RetainedOutput; complete: CapturedOutput | undefined }> {
+  const deadlineMs = Date.now() + COMPLETION_DELIVERY_GRACE_MS
+  for (;;) {
+    const snapshot = retainedScrollback(ctx, owner, id)
+    const complete = commandOutput(snapshot, marker, wrapper)
+    if (complete !== undefined || Date.now() >= deadlineMs) return { snapshot, complete }
+    await pause()
   }
 }
 
@@ -393,11 +441,24 @@ async function executeCommand(
     // shell, or an interactive child. Return what was captured instead of
     // spinning until the command deadline.
     if (result.waitReason === 'stdin_read') {
-      const snapshot = retainedScrollback(ctx, owner, id, latest)
-      return renderCaptured(
-        partialOutput(snapshot, marker, wrapped, fallback, fallbackTruncated),
-        config.maxOutputChars,
-      )
+      const { snapshot, complete } = await awaitDeliveredCompletion(ctx, owner, id, marker, wrapped)
+      if (complete !== undefined) return renderCaptured(complete, config.maxOutputChars)
+      // A shell that exited while the completion was still in flight settles
+      // here without its end marker; report the exit instead of an empty body.
+      const status = ctx.terminals.list(owner).find(session => session.sessionId === id)?.status
+      if (status?.kind === 'exited') {
+        return await respondToSessionExit(
+          ctx, shells, owner, id, status, marker, wrapped, fallback, fallbackTruncated, config,
+        )
+      }
+      // A torn completion still needs the follow-up send that observes the
+      // status digits; returning partial output now would drop them.
+      if (!snapshot.text.includes(marker.end)) {
+        return renderCaptured(
+          partialOutput(snapshot, marker, wrapped, fallback, fallbackTruncated),
+          config.maxOutputChars,
+        )
+      }
     }
     await pause()
   }

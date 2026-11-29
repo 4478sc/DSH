@@ -12,11 +12,47 @@
  * @module @deepseek-ai/dsh-sandbox-windows-acl/grant
  */
 
-import { grantWrite, revokeWrite } from './acl.ts'
-import { allocPtrSlot, decodePtr, isNullPtr, throwLastError, win32Sync } from './ffi.ts'
+import { readdirSync } from 'node:fs'
+import { join } from 'node:path'
+import { grantAmbientDeleteDeny, grantWrite, revokeWrite } from './acl.ts'
+import { allocPtrSlot, decodePtr, isInvalidHandle, isNullPtr, throwLastError, win32Sync } from './ffi.ts'
 import type { NativePtr, Win32Bindings } from './ffi.ts'
 import { makeWellKnownSid } from './token.ts'
 import * as abi from './win32-abi.ts'
+
+/**
+ * First directory directly under `root`, or undefined when it has none.
+ * @param root - the granted directory.
+ * @returns the first child directory path.
+ */
+function firstSubdirectory(root: string): string | undefined {
+  let entries
+  try {
+    entries = readdirSync(root, { withFileTypes: true })
+  } catch {
+    // A root that cannot be listed (missing, or denied) has no child to
+    // verify, and the root-level deny already stands.
+    return undefined
+  }
+  for (const entry of entries) {
+    if (entry.isDirectory()) return join(root, entry.name)
+  }
+  return undefined
+}
+
+/**
+ * Every directory at or under `root`, depth first. Reparse points are skipped:
+ * a junction can leave the granted volume, and its target is not part of this
+ * tree.
+ * @param root - the directory to walk.
+ * @returns the directories in depth-first order.
+ */
+function* walkDirectories(root: string): Generator<string> {
+  yield root
+  for (const entry of readdirSync(root, { withFileTypes: true })) {
+    if (entry.isDirectory()) yield* walkDirectories(join(root, entry.name))
+  }
+}
 
 /**
  * One write SID's provider-lifetime grant materialization: the parsed SID
@@ -105,6 +141,48 @@ export class AclWriteGrant {
   add(path: string, standing = false): void {
     ;(standing ? this.standingPaths : this.revocablePaths).push(path)
     grantWrite(this.api, path, this.sidPtr, this.lowLabelSidPtr, this.worldSidPtr)
+    this.ensureAmbientDeleteDenies(path)
+  }
+
+  /**
+   * Make the ambient-delete deny effective for the granted subtree.
+   *
+   * A root grant leaves children with an INHERITED deny, which Windows orders
+   * after their explicit allows; on hosts whose default DACL grants
+   * Administrators FullControl that allow satisfies an open before the deny is
+   * read, so the subtree stays deletable. When the first child opens, this
+   * writes the deny explicitly on every directory of the tree (the walk skips
+   * directories that already carry it) and re-checks. Fail-closed: a subtree
+   * that still opens throws, because the sandbox must not run without the
+   * ambient-delete guarantee.
+   * @param root - the directory the grant was applied to.
+   */
+  private ensureAmbientDeleteDenies(root: string): void {
+    const first = firstSubdirectory(root)
+    if (first === undefined) return
+    if (this.ambientDeleteDenied(first)) return
+    for (const directory of walkDirectories(root)) {
+      grantAmbientDeleteDeny(this.api, directory, this.worldSidPtr)
+    }
+    if (this.ambientDeleteDenied(first)) return
+    throw new Error(`the ambient-delete deny is not effective under ${root}`)
+  }
+
+  /**
+   * Whether the ambient-delete deny withholds a `GENERIC_ALL` open of one
+   * directory — the check a delete of its children performs.
+   * @param path - the directory to open.
+   * @returns true when Windows refuses the open with ACCESS_DENIED.
+   */
+  private ambientDeleteDenied(path: string): boolean {
+    const handle = this.api.createFileW(
+      path, abi.GENERIC_ALL, 7, null, abi.OPEN_EXISTING, abi.FILE_FLAG_BACKUP_SEMANTICS, null,
+    )
+    if (!isInvalidHandle(handle)) {
+      this.api.closeHandle(handle)
+      return false
+    }
+    return this.api.getLastError() === abi.ERROR_ACCESS_DENIED
   }
 
   /** Every directory currently carrying the grant, in grant order. */
