@@ -638,6 +638,21 @@ describe('the exact-ACE/exact-label skip and ACL-walk defenses', () => {
     expect(localFree).toHaveBeenCalledTimes(1)
   })
 
+  it('grantAmbientDeleteDeny skips without freeing when the read owned no descriptor', () => {
+    const sid = craftSid(1, 0)
+    const world = craftWorldSid()
+    const setNamedSecurityInfoW = vi.fn(() => 0)
+    const localFree = vi.fn(() => 0n as NativePtr)
+    const api = aclApi({
+      getNamedSecurityInfoW: readStub(craftPair(sid, world, abi.ACCESS_DENIED_ACE_TYPE, abi.FILE_DELETE_CHILD, true, true), null, null),
+      setNamedSecurityInfoW,
+      localFree,
+    })
+    grantAmbientDeleteDeny(api, 'C:\granted', world)
+    expect(setNamedSecurityInfoW).not.toHaveBeenCalled()
+    expect(localFree).not.toHaveBeenCalled()
+  })
+
   it('grantAmbientDeleteDeny reports a failed descriptor free on the skip path', () => {
     const sid = craftSid(1, 0)
     const world = craftWorldSid()
