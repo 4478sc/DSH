@@ -166,12 +166,15 @@ export function selectGates(gates: readonly Gate[], env: NodeJS.ProcessEnv): Gat
   const selectedGates = kept0
   const kept = new Set(selectedGates.map(gate => gate.id))
   return selectedGates.map((gate) => {
-    const needs = gate.needs?.filter(id => kept.has(id))
-    const after = gate.after?.filter(id => kept.has(id))
+    // The spread would carry the original links across, so rebuild the gate
+    // without them and re-add only the ones that survived the selection.
+    const { needs, after, ...rest } = gate
+    const keptNeeds = needs?.filter(id => kept.has(id)) ?? []
+    const keptAfter = after?.filter(id => kept.has(id)) ?? []
     return {
-      ...gate,
-      ...(needs === undefined || needs.length === 0 ? {} : { needs }),
-      ...(after === undefined || after.length === 0 ? {} : { after }),
+      ...rest,
+      ...(keptNeeds.length === 0 ? {} : { needs: keptNeeds }),
+      ...(keptAfter.length === 0 ? {} : { after: keptAfter }),
     }
   })
 }
