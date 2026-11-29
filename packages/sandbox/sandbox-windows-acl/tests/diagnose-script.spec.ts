@@ -103,6 +103,19 @@ function icacls(path: string, ...args: readonly string[]): string {
   return execFileSync('icacls', [path, ...args], { encoding: 'utf8', timeout, windowsHide: true })
 }
 
+/**
+ * Drop the Administrators grant so an elevated caller lacks WRITE_OWNER.
+ *
+ * Windows implicitly grants an object's owner READ_CONTROL and WRITE_DAC, so a
+ * caller inside the owner group keeps WRITE_DAC without any ACE; WRITE_OWNER
+ * has no such rule. An elevated runner's default DACL still grants
+ * Administrators FullControl, which supplies both, so these cases remove that
+ * grant to withhold exactly the rights they describe and leave ownership alone.
+ */
+function stripAdministrators(path: string): void {
+  icacls(path, '/remove:g', '*S-1-5-32-544')
+}
+
 function quote(value: string): string {
   return `'${value.replaceAll("'", "''")}'`
 }
@@ -249,6 +262,7 @@ describe.skipIf(!isWin32 || !pwshAvailable())('diagnose-windows-sandbox-acl scri
       const labelsBefore = integrityLines(target)
       expect(labelsBefore.length).toBeGreaterThan(0)
       icacls(target, '/inheritance:r', '/grant:r', `*${meSid}:(M)`)
+      stripAdministrators(target)
       const ownerBefore = ownerOf(target)
 
       const run = runScript(['-Path', target, '-AllowRoot', scratch, '-Out', join(scratch, 'out')])
@@ -273,6 +287,7 @@ describe.skipIf(!isWin32 || !pwshAvailable())('diagnose-windows-sandbox-acl scri
     try {
       const target = makeDir(scratch, 'both')
       icacls(target, '/inheritance:r', '/grant:r', `*${meSid}:(M)`)
+      stripAdministrators(target)
       stamp(target, PACKAGE_SID)
       const ownerBefore = ownerOf(target)
 
@@ -342,10 +357,13 @@ describe.skipIf(!isWin32 || !pwshAvailable())('diagnose-windows-sandbox-acl scri
       // conflicting entry sits deeper, so one approved call must clear both.
       const root = makeDir(scratch, 'workspace')
       icacls(root, '/inheritance:r', '/grant:r', '*S-1-5-11:(M)')
+      stripAdministrators(root)
       const deep = makeDir(root, 'deep')
       const leaf = makeDir(deep, 'leaf')
       icacls(deep, '/inheritance:r', '/grant:r', `*${PACKAGE_SID}:(OI)(CI)(RX)`)
+      stripAdministrators(deep)
       icacls(leaf, '/inheritance:r', '/grant:r', `*${OTHER_PACKAGE_SID}:(OI)(CI)(RX)`)
+      stripAdministrators(leaf)
 
       const run = runScript(['-Path', root, '-AllowRoot', root, '-Out', join(scratch, 'out')])
       expect(run.code, run.output).toBe(0)
@@ -379,6 +397,7 @@ describe.skipIf(!isWin32 || !pwshAvailable())('diagnose-windows-sandbox-acl scri
     try {
       const target = makeDir(scratch, 'inherit-only')
       icacls(target, '/inheritance:r', '/grant:r', '*S-1-5-11:(M)')
+      stripAdministrators(target)
       icacls(target, '/grant', '*S-1-5-32-545:(OI)(CI)(IO)(F)')
       const inheritOnlyBefore = aclLines(target).filter(line => line.includes('(IO)'))
       expect(inheritOnlyBefore).toHaveLength(1)
@@ -567,6 +586,7 @@ describe.skipIf(!isWin32 || !pwshAvailable())('diagnose-windows-sandbox-acl scri
       const out = join(scratch, 'out')
       const first = makeDir(scratch, 'multi-first')
       icacls(first, '/inheritance:r', '/grant:r', `*${meSid}:(M)`)
+      stripAdministrators(first)
       const second = makeDir(scratch, 'multi-second')
       stamp(second, PACKAGE_SID)
       icacls(second, '/deny', `*${meSid}:(WO)`)
@@ -589,6 +609,7 @@ describe.skipIf(!isWin32 || !pwshAvailable())('diagnose-windows-sandbox-acl scri
       const out = join(scratch, 'out')
       const first = makeDir(scratch, 'pending-first')
       icacls(first, '/inheritance:r', '/grant:r', `*${meSid}:(M)`)
+      stripAdministrators(first)
       const second = makeDir(scratch, 'pending-second')
       stamp(second, PACKAGE_SID)
       icacls(second, '/deny', `*${meSid}:(WO)`)
@@ -807,6 +828,7 @@ function icacls { throw [System.IO.IOException]::new('icacls unavailable') }
       const out = join(scratch, 'out')
       const grantRoot = makeDir(scratch, 'self-grant')
       icacls(grantRoot, '/inheritance:r', '/grant:r', `*${meSid}:(M)`)
+      stripAdministrators(grantRoot)
       const grantRun = runScript(['-Path', grantRoot, '-AllowRoot', grantRoot, '-Out', out])
       expect(grantRun.code, grantRun.output).toBe(0)
       expect(grantRun.output).toContain(`GRANTED ${grantRoot} SID=${meSid}`)
@@ -828,6 +850,7 @@ function icacls { throw [System.IO.IOException]::new('icacls unavailable') }
     try {
       const target = makeDir(scratch, 'idempotent')
       icacls(target, '/inheritance:r', '/grant:r', `*${meSid}:(M)`)
+      stripAdministrators(target)
       stamp(target, PACKAGE_SID)
       const out = join(scratch, 'out')
 

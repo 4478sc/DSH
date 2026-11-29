@@ -8,7 +8,7 @@
  */
 
 import { spawnSync } from 'node:child_process'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -22,6 +22,23 @@ function icaclsText(path: string): string {
   const result = spawnSync('icacls', [path], { encoding: 'utf8' })
   expect(result.status, `icacls failed: ${result.stderr}`).toBe(0)
   return result.stdout
+}
+
+/** Whether a GENERIC_ALL open of one directory is refused (the delete-child check). */
+function fullControlOpenDenied(path: string): boolean {
+  const probe = `
+Add-Type -Namespace P -Name F -MemberDefinition @'
+[DllImport("kernel32.dll", SetLastError=true, CharSet=CharSet.Unicode, EntryPoint="CreateFileW")]
+public static extern IntPtr CreateFileW(string n, uint a, uint s, IntPtr sa, uint d, uint f, IntPtr t);
+[DllImport("kernel32.dll", SetLastError=true)]
+public static extern bool CloseHandle(IntPtr h);
+'@
+$h = [P.F]::CreateFileW('${path}', 0x10000000, 7, [IntPtr]::Zero, 3, 0x02000000, [IntPtr]::Zero)
+if ($h -eq [IntPtr]::new(-1)) { exit 1 }
+[void][P.F]::CloseHandle($h)
+exit 0
+`
+  return spawnSync('pwsh', ['-NoLogo', '-NonInteractive', '-NoProfile', '-Command', probe], { encoding: 'utf8' }).status !== 0
 }
 
 describe.skipIf(!isWin32)('AclWriteGrant (server-side materialization)', () => {
@@ -58,6 +75,21 @@ describe.skipIf(!isWin32)('AclWriteGrant (server-side materialization)', () => {
     grant.dispose()
     expect(icaclsText(dir)).not.toContain('S-1-4-9000-77')
     expect(icaclsText(standingDir)).toContain('S-1-4-9000-77')
+  })
+
+  it('withholds a FullControl open of an existing child directory', () => {
+    const dir = scratch()
+    const child = join(dir, 'child')
+    mkdirSync(child)
+    const grant = AclWriteGrant.create('S-1-4-9000-80')
+    try {
+      grant.add(dir, true)
+      // The ambient-delete deny must hold whether the child inherited it or the
+      // grant materialized it explicitly after finding the inherited copy shadowed.
+      expect(fullControlOpenDenied(child)).toBe(true)
+    } finally {
+      grant.dispose()
+    }
   })
 
   it('two grants with different SIDs coexist and revoke independently', () => {
