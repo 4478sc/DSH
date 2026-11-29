@@ -1,0 +1,43 @@
+name: Temporary pwsh targeted verification
+
+on:
+  push:
+    branches:
+      - verify/pwsh-targeted
+
+permissions:
+  contents: read
+
+jobs:
+  targeted:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      DSH_COVERAGE_TEST_TIMEOUT_MS: '90000'
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - name: Use runner-owned temporary storage
+        run: echo "TMPDIR=${{ runner.temp }}" >> "$GITHUB_ENV"
+      - uses: pnpm/action-setup@v5.0.0
+      - uses: actions/setup-node@v7.0.0
+        with:
+          node-version: 24
+      - run: pnpm install --frozen-lockfile
+      - run: bash scripts/prepare-ci-bubblewrap.sh
+      - run: pnpm run build:native-system
+      - name: Run the pwsh persistent specs
+        run: |
+          set -o pipefail
+          node --version
+          pnpm exec vitest run \
+            packages/shell/tool-pwsh-persistent/tests/tools.spec.ts \
+            packages/shell/tool-pwsh-persistent/tests/loader-composition.spec.ts \
+            packages/terminal/terminal-bash/tests/local.spec.ts \
+            --reporter=verbose 2>&1 | tee targeted.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: pwsh-targeted
+          path: targeted.log
