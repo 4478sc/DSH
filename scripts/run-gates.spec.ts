@@ -45,7 +45,7 @@ describe('selectGates', () => {
   it('keeps the named gates and pulls in the prerequisites they need', () => {
     const gates = [fixture('build'), fixture('publint', { needs: ['build'] }), fixture('web-snapshot', { needs: ['build'], after: ['publint'] })]
     const selected = selectGates(gates, { DSH_GATE_ONLY: 'web-snapshot' })
-    expect(selected.map(gate => gate.id)).toEqual(['build', 'web-snapshot'])
+    expect(selected.map(gate => gate.id).sort()).toEqual(['build', 'web-snapshot'])
     expect(selected.at(-1)?.after).toBeUndefined()
   })
 

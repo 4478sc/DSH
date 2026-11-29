@@ -152,12 +152,18 @@ export function selectGates(gates: readonly Gate[], env: NodeJS.ProcessEnv): Gat
   const selected = gates.filter(gate => only === undefined || only.has(gate.id))
   // A named gate still needs its prerequisites: keep their transitive closure.
   if (only !== undefined) {
-    for (let index = 0; index < selected.length; index++) {
-      for (const id of selected[index].needs ?? []) {
-        if (selected.some(gate => gate.id === id)) continue
+    const pending = [...selected]
+    while (pending.length > 0) {
+      const gate = pending.pop()
+      if (gate === undefined) break
+      for (const id of gate.needs ?? []) {
+        if (selected.some(candidate => candidate.id === id)) continue
         const dependency = byId.get(id)
-        if (dependency === undefined) throw new Error(`run-gates: DSH_GATE_ONLY selects ${JSON.stringify(selected[index].id)}, which needs ${JSON.stringify(id)} — a gate this aggregate does not carry.`)
+        if (dependency === undefined) {
+          throw new Error(`run-gates: DSH_GATE_ONLY selects ${JSON.stringify(gate.id)}, which needs ${JSON.stringify(id)} — a gate this aggregate does not carry.`)
+        }
         selected.push(dependency)
+        pending.push(dependency)
       }
     }
   }
