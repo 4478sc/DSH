@@ -66,6 +66,13 @@ function isTitleRequest(request: JsonObject): boolean {
   return JSON.stringify(request['messages'] ?? null).includes(TITLE_PROMPT_MARKER)
 }
 
+/** Label recorded requests by role so a count failure names what actually arrived. */
+function describeRequests(requests: readonly JsonObject[]): string {
+  return requests
+    .map(request => `${isTitleRequest(request) ? 'title' : request['max_tokens'] === 256_000 ? 'agent' : 'other'}:${Object.keys(request).length}k`)
+    .join(', ')
+}
+
 interface PersistedLog {
   readonly content: string
   readonly header: JsonObject
@@ -864,8 +871,12 @@ describe('headless stream-json snapshots', () => {
       })
 
       expect(result.stderr).toBe('')
-      expect(server.paths, 'recorded request paths').toEqual(['/v1/messages', '/v1/messages'])
-      expect(server.requests, `recorded request paths: ${server.paths.join(', ')}`).toHaveLength(2)
+      // The agent turn is issued once; the auxiliary title request is background
+      // work that teardown may cancel and retry, so its count is not contractual.
+      const recorded = describeRequests(server.requests)
+      expect(server.paths.filter(path => path !== '/v1/messages'), recorded).toEqual([])
+      expect(server.requests.filter(request => request['max_tokens'] === 256_000), recorded).toHaveLength(1)
+      expect(server.requests.filter(isTitleRequest).length, recorded).toBeGreaterThanOrEqual(1)
       const agentRequest = server.requests.find(request => request.max_tokens === 256_000)
       const titleRequest = server.requests.find(isTitleRequest)
       expect(titleRequest?.max_tokens).toBe(TITLE_MAX_TOKENS)

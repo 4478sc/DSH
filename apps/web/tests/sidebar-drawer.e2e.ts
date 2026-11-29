@@ -190,7 +190,7 @@ async function assertFoldResize(toggle: Locator, from: number, to: number): Prom
   // the frame can stay unmarked past the poll's default window, which read as a
   // missing transition. Wait for the mark first, then assert the transition.
   await expect.poll(
-    () => toggle.evaluate((button) => button.closest<HTMLElement>('[data-animating]') !== null),
+    () => toggle.evaluate(button => button.closest<HTMLElement>('[data-animating]') !== null),
     { timeout: 20_000 },
   ).toBe(true)
   await expect.poll(() => toggle.evaluate((button, target) => {
