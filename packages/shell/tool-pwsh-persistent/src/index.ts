@@ -443,6 +443,14 @@ async function executeCommand(
     if (result.waitReason === 'stdin_read') {
       const { snapshot, complete } = await awaitDeliveredCompletion(ctx, owner, id, marker, wrapped)
       if (complete !== undefined) return renderCaptured(complete, config.maxOutputChars)
+      // A shell that exited while the completion was still in flight settles
+      // here without its end marker; report the exit instead of an empty body.
+      const status = ctx.terminals.list(owner).find(session => session.sessionId === id)?.status
+      if (status?.kind === 'exited') {
+        return await respondToSessionExit(
+          ctx, shells, owner, id, status, marker, wrapped, fallback, fallbackTruncated, config,
+        )
+      }
       // A torn completion still needs the follow-up send that observes the
       // status digits; returning partial output now would drop them.
       if (!snapshot.text.includes(marker.end)) {
