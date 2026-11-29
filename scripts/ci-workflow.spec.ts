@@ -20,13 +20,13 @@ describe('CI workflow', () => {
     const ciWindows = loadWorkflow('.github/workflows/ci-windows.yml')
     const ciPython = loadWorkflow('.github/workflows/ci-python.yml')
     const compatibility = workflowJob(ci, 'node-compat')
-    const runtime = workflowJob(ciPython, 'python-runtime')
+    const runtime = workflowJob(loadWorkflow('.github/workflows/e2e.yml'), 'python-runtime')
     if (!isRecord(ci.jobs)
       || !isRecord(ciWindows.jobs)
       || !isRecord(ciPython.jobs)
       || !isRecord(compatibility.strategy)
       || !isRecord(runtime.with)) {
-      throw new TypeError('CI, CI Windows, and CI Python must define jobs, compatibility scheduling, and runtime inputs')
+      throw new TypeError('CI, CI Windows, CI Python, and the post-merge runtime must define jobs, scheduling, and runtime inputs')
     }
     const compatibilityLimit = compatibility.strategy['max-parallel']
     const targets = runtime.with.targets
@@ -63,7 +63,8 @@ describe('CI workflow', () => {
     const pythonSdk = workflowJob(ciPython, 'python-sdk')
     expect(pythonSdk).not.toHaveProperty('strategy')
     expect(pythonSdk).not.toHaveProperty('uses')
-    expect(runtime.needs).toBe('python-sdk')
+    // The keyed runtime validation follows the post-merge scope decision.
+    expect(runtime.needs).toEqual(['scope'])
     expect(runtime.strategy).toBeUndefined()
     expect(runtime.with).toMatchObject({ targets: 'node24-linux-x64,node24-win-x64' })
     expect(runtime.uses).toBe('./.github/workflows/build-exe-for-python-sdk.yml')
@@ -133,7 +134,6 @@ describe('CI workflow', () => {
       'node-24-lint',
       'node-24-web-snapshot',
       'node-compat',
-      'python-runtime',
       'python-sdk',
       'windows-build',
       'windows-native-tests',
@@ -927,29 +927,46 @@ describe('CI workflow', () => {
     expect(config).not.toContain('packages/lsp/lsp-stdio/src/instance.ts')
   })
 
-  it('requires release-shaped Python runtime validation on Linux and Windows x64 in CI Python', () => {
-    const workflow = loadWorkflow('.github/workflows/ci-python.yml')
-    const pythonRuntime = workflowJob(workflow, 'python-runtime')
-    const aggregate = workflowJob(workflow, 'python-checks-passed')
+  it('keeps pull requests keyless and runs the keyed Python runtime after merge', () => {
+    const prWorkflow = loadWorkflow('.github/workflows/ci-python.yml')
+    const aggregate = workflowJob(prWorkflow, 'python-checks-passed')
     if (!Array.isArray(aggregate.needs)) {
       throw new TypeError('CI Python aggregate must define required job dependencies')
     }
+    expect(aggregate.needs).toEqual(['python-sdk'])
+    for (const file of ['ci.yml', 'ci-windows.yml', 'ci-python.yml']) {
+      const workflow = loadWorkflow('.github/workflows/' + file)
+      if (!isRecord(workflow.jobs)) throw new TypeError(file + ' must define jobs')
+      expect(workflow.jobs).not.toHaveProperty('python-runtime')
+    }
 
-    expect(pythonRuntime).toMatchObject({
-      if: "github.event_name == 'pull_request'",
-      name: 'python runtime / release-shaped matrix',
+    // The keyed runtime validation spends provider credit, so it runs on the
+    // post-merge workflow beside the e2e suite instead of on a pull request.
+    const postMerge = workflowJob(loadWorkflow('.github/workflows/e2e.yml'), 'python-runtime')
+    expect(postMerge).toMatchObject({
+      needs: ['scope'],
+      name: 'python runtime / keyed',
       uses: './.github/workflows/build-exe-for-python-sdk.yml',
       with: { targets: 'node24-linux-x64,node24-win-x64', ci: true },
-      secrets: {
-        DEEPSEEK_API_KEY_EXTERNAL: '${{ secrets.DEEPSEEK_API_KEY_EXTERNAL }}',
-      },
     })
-    expect(aggregate.needs).toEqual(['python-sdk', 'python-runtime'])
-    for (const file of ['ci.yml', 'ci-windows.yml']) {
-      const other = loadWorkflow('.github/workflows/' + file)
-      if (!isRecord(other.jobs)) throw new TypeError(`${file} must define jobs`)
-      expect(other.jobs).not.toHaveProperty('python-runtime')
-    }
+    expect(JSON.stringify(postMerge.secrets)).toContain('DEEPSEEK_API_KEY_EXTERNAL')
+  })
+
+  it('runs the real-API suites only after merge, on demand, or on a scoped nightly', () => {
+    const workflow = loadWorkflow('.github/workflows/e2e.yml')
+    if (!isRecord(workflow.on)) throw new TypeError('DeepSeek e2e workflow must define on')
+    expect(Object.keys(workflow.on).sort()).toEqual(['push', 'schedule', 'workflow_dispatch'])
+    const push = workflow.on.push
+    if (!isRecord(push)) throw new TypeError('DeepSeek e2e push trigger must be a mapping')
+    expect(push.branches).toEqual(['main', 'master'])
+    expect(push.paths).toContain('packages/llm/**')
+
+    const scope = workflowJob(workflow, 'scope')
+    if (!isRecord(scope.outputs)) throw new TypeError('DeepSeek e2e scope job must publish an output')
+    expect(scope.if).toBe("github.event_name == 'schedule'")
+    const e2e = workflowJob(workflow, 'e2e')
+    expect(e2e.needs).toEqual(['scope'])
+    expect(String(e2e.if)).toContain("needs.scope.outputs.run != 'false'")
   })
 
   it('builds SSH executables only for explicit manual or release requests', () => {
