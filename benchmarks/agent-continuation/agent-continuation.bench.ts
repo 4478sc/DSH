@@ -5,7 +5,7 @@ import { availableParallelism, cpus, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { runBuiltBenchmarkWorker } from '../support/built-worker.ts'
-import { ciTimeBudget, PERFORMANCE_BUDGET_HEADROOM } from '../support/calibration.ts'
+import { ciTimeBudget, PERFORMANCE_BUDGET_HEADROOM, REFERENCE_MACHINE } from '../support/calibration.ts'
 import { recordTimings, type BenchmarkCase } from '../support/scaling-report.ts'
 import type { ContinuationReport } from './agent-continuation.worker.ts'
 import type { CatalogReport } from './child-catalog.worker.ts'
@@ -155,7 +155,7 @@ describe('standard hosted request-history calibration', () => {
     const recordedMedian = median(recorded)
 
     expect(recordedMedian).toBe(183.355397)
-    expect(recordedMedian).toBeGreaterThan(ciTimeBudget(70))
+    expect(recordedMedian).toBeGreaterThan(ciTimeBudget(70, REFERENCE_MACHINE))
     assertRequestHistoryBudget(recordedMedian)
     assertRequestHistoryBudget(Math.max(...recorded))
     expect(REQUEST_HISTORY_BUDGET_MS).toBe(297)
