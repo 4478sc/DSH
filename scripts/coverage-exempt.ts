@@ -53,6 +53,11 @@ export const coverageExemptHeavySuites: readonly CoverageExemptSuite[] = [
   { filter: 'scripts/persistence-schema.spec.ts', exclude: 'scripts/persistence-schema.spec.ts' },
   { filter: 'scripts/persistence-epoch-header.spec.ts', exclude: 'scripts/persistence-epoch-header.spec.ts' },
   { filter: 'scripts/gen-client-catalog.spec.ts', exclude: 'scripts/gen-client-catalog.spec.ts' },
+  // The raw-Markdown projection emits the full 181-page manifest in one
+  // beforeAll; inside the instrumented Windows partition that emission alone has
+  // outrun the bounded hook. The suite reads scripts/ and website/ sources, which
+  // coverage never measures.
+  { filter: 'scripts/project-doc-site.spec.ts', exclude: 'scripts/project-doc-site.spec.ts' },
   // Built-artifact proof. Packer/runtime src is threshold-excluded, and the
   // suite self-skips on unbuilt checkouts; the serial-windows complete
   // reference still starts this uninstrumented gate after its build gate, so

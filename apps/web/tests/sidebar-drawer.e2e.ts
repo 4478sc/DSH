@@ -186,6 +186,13 @@ async function assertMaskFade(frame: Locator, from: number, to: number): Promise
 
 /** Sample both width transitions on the same clock to detect detached sidebar controls. */
 async function assertFoldResize(toggle: Locator, from: number, to: number): Promise<void> {
+  // The posture override hands the new column width to React; on a loaded runner
+  // the frame can stay unmarked past the poll's default window, which read as a
+  // missing transition. Wait for the mark first, then assert the transition.
+  await expect.poll(
+    () => toggle.evaluate(button => button.closest<HTMLElement>('[data-animating]') !== null),
+    { timeout: 20_000 },
+  ).toBe(true)
   await expect.poll(() => toggle.evaluate((button, target) => {
     const frame = button.closest<HTMLElement>('[data-animating]')
     return frame !== null && parseFloat(frame.style.gridTemplateColumns) === target && frame.getAnimations().some(animation =>

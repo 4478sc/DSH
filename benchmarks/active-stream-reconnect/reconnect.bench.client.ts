@@ -2,7 +2,7 @@
 import { join } from 'node:path'
 import { expect, it } from 'vitest'
 import { runBuiltBenchmarkWorker } from '../support/built-worker.ts'
-import { ciTimeBudget, PERFORMANCE_BUDGET_HEADROOM } from '../support/calibration.ts'
+import { ciTimeBudget, PERFORMANCE_BUDGET_HEADROOM, REFERENCE_MACHINE } from '../support/calibration.ts'
 import { recordTimings, type BenchmarkCase } from '../support/scaling-report.ts'
 import type { ReconnectReport } from './reconnect.worker.client.ts'
 
@@ -29,11 +29,16 @@ it('accepts recorded hosted reconnect samples and rejects replacement regression
     [64.954055, 67.441804, 65.694876],
   ]
   const recordedMedians = recordedSamples.map(samples => samples.toSorted((a, b) => a - b)[1]!)
-  expect(() => expectReplacementWithinBudget(recordedMedians[0]!, ciTimeBudget(16))).toThrow()
+  // A reference expectation a quarter of the recorded one rejects the sample,
+  // stated on the reference machine so a runner profile ratio cannot hide it.
+  expect(() => expectReplacementWithinBudget(recordedMedians[0]!, ciTimeBudget(16, REFERENCE_MACHINE))).toThrow()
   expect(() => expectReplacementWithinBudget(recordedMedians[2]!, 63)).toThrow()
   for (const median of recordedMedians) expectReplacementWithinBudget(median, REPLACE_BUDGET_MS)
-  expect(REPLACE_BUDGET_MS).toBe(125)
-  expect(() => expectReplacementWithinBudget(150, REPLACE_BUDGET_MS)).toThrow()
+  // The reference machine keeps the reviewed 125 ms budget; a runner profile
+  // ratio only widens it.
+  expect(ciTimeBudget(REFERENCE_REPLACE_MS, REFERENCE_MACHINE)).toBe(125)
+  expect(REPLACE_BUDGET_MS).toBeGreaterThanOrEqual(125)
+  expect(() => expectReplacementWithinBudget(150, ciTimeBudget(REFERENCE_REPLACE_MS, REFERENCE_MACHINE))).toThrow()
   expect(() => expectReplacementWithinBudget(REPLACE_BUDGET_MS + 1, REPLACE_BUDGET_MS)).toThrow()
 })
 

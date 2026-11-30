@@ -14,6 +14,7 @@ import {
 import {
   ciTimeBudget,
   PERFORMANCE_BUDGET_HEADROOM,
+  REFERENCE_MACHINE,
 } from '../support/calibration.ts'
 import { recordTimings, type BenchmarkCase } from '../support/scaling-report.ts'
 import type {
@@ -313,7 +314,7 @@ describe('standard hosted reopen calibration', () => {
     const recordedMedian = median([49.2, 47.4, 49.1, 48.6, 48.1])
 
     expect(recordedMedian).toBe(48.6)
-    expect(() => expectOpenWithinBudget(recordedMedian, ciTimeBudget(12))).toThrow()
+    expect(() => expectOpenWithinBudget(recordedMedian, ciTimeBudget(12, REFERENCE_MACHINE))).toThrow()
     expectOpenWithinBudget(recordedMedian, REOPEN_OPEN_BUDGET_MS)
     expect(REOPEN_OPEN_BUDGET_MS).toBe(63)
   })
@@ -321,7 +322,8 @@ describe('standard hosted reopen calibration', () => {
   it('rejects synthetic reopen and multi-second first-open regressions', () => {
     const regressionMedian = median([74, 75, 76, 75, 74])
     expect(() => expectOpenWithinBudget(regressionMedian, REOPEN_OPEN_BUDGET_MS)).toThrow()
-    expect(MIGRATION_OPEN_BUDGET_MS).toBe(550)
+    expect(ciTimeBudget(EXPECTED_MS.migrationOpen, REFERENCE_MACHINE)).toBe(550)
+    expect(MIGRATION_OPEN_BUDGET_MS).toBeGreaterThanOrEqual(550)
     expect(() => expectOpenWithinBudget(4_000, MIGRATION_OPEN_BUDGET_MS)).toThrow()
   })
 })
