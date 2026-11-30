@@ -110,7 +110,7 @@ jobs:
           # The suite labels its runs from the commit history.
           fetch-depth: 0
 
-      - uses: pnpm/action-setup@v5.0.0
+      - uses: pnpm/action-setup@v5
 
       - uses: actions/setup-node@v7.0.0
         with:
