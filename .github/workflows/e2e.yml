@@ -1,21 +1,22 @@
 name: E2E (real DeepSeek API)
 
-# Real-API end-to-end suite (`pnpm run test:e2e`). Unlike ci.yml this job
+# Real-API end-to-end suite (`pnpm run test:e2e`). This is a post-merge and
+# scheduled check: pull requests run the keyless gates (unit, expected,
+# snapshot, coverage) and never spend provider credit. A merge to the default
+# branch that touches model-facing code, a manual dispatch, or the nightly run
 # consumes the DEEPSEEK_API_KEY_EXTERNAL secret (mapped to the env var
 # DEEPSEEK_API_KEY the tests read) and hits the external API at
 # https://api.deepseek.com/anthropic (DEEPSEEK_BASE_URL is pinned explicitly so a
 # stray repo-root .env can't redirect the run).
 #
-# pull_request IS a trigger, but GitHub withholds repo secrets from BOTH forked
-# PRs and Dependabot PRs (the latter are same-repo, fork==false, but still
-# keyless). The job-level `if:` below skips the whole job for those untrusted
-# PRs. The Dependabot test keys on the PR AUTHOR (pull_request.user.login), not
-# github.actor (the run trigger) — a maintainer reopening a Dependabot PR would
-# make github.actor human while the PR is still keyless. When the job runs, the
-# secret is expected, so the preflight hard-fails if it's missing (a missing
-# secret would otherwise make the self-skipping suite report a false green). A
-# job skipped by a job-level `if:` reports as a SUCCESSFUL check, so this
-# workflow is safe to use as a required status check if desired.
+# The nightly schedule ignores `paths`, so the `scope` job decides it: the
+# real-API suites run when model-facing code changed in the last day, and
+# unconditionally on Sundays as a drift floor against provider-side changes. A
+# run whose scope finds nothing exits after checkout instead of spending credit.
+#
+# When a suite runs, the secret is expected, so the preflight hard-fails if it's
+# missing (a missing secret would otherwise make the self-skipping suite report a
+# false green).
 #
 # SECURITY — NEVER change this trigger to `pull_request_target`. `pull_request`
 # checks out and runs the PR's HEAD code WITHOUT secrets for forks, which is what
@@ -26,12 +27,23 @@ name: E2E (real DeepSeek API)
 # .agents/notes/implemented/testing/2026-06-19-real-api-e2e-ci.md.
 #
 # Note: scheduled triggers are auto-disabled after 60 days of repo inactivity;
-# push/pull_request/workflow_dispatch act as backstops.
+# push/workflow_dispatch act as backstops.
+#
+# SECURITY — never add a `pull_request_target` trigger: it runs base-repo code
+# with secrets while still able to check out untrusted fork commits.
 on:
   workflow_dispatch:
   push:
     branches: [main, master]
-  pull_request:
+    # A merge spends provider credit only when model-facing code moved.
+    paths:
+      - 'packages/llm/**'
+      - 'packages/core/**'
+      - 'packages/skill/**'
+      - 'apps/cli/**'
+      - 'python/**'
+      - '.github/workflows/e2e.yml'
+      - '.github/workflows/build-exe-for-python-sdk.yml'
   schedule:
     # 00:17 UTC nightly = 08:17 Asia/Shanghai — off the top-of-hour cron stampede.
     - cron: '17 0 * * *'
@@ -52,22 +64,51 @@ env:
   DSH_TELEMETRY_DISABLED: '1'
 
 jobs:
+  # Decide whether a nightly run has model-facing work to validate. Merges and
+  # manual dispatches skip this job, so their suites always run.
+  scope:
+    if: github.event_name == 'schedule'
+    runs-on: ubuntu-latest
+    name: scope
+    timeout-minutes: 5
+    outputs:
+      run: ${{ steps.decide.outputs.run }}
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          # The scope decision reads a day of history.
+          fetch-depth: 0
+      - name: Decide whether model-facing code changed
+        id: decide
+        run: |
+          set -euo pipefail
+          paths='packages/llm packages/core packages/skill apps/cli python .github/workflows/e2e.yml'
+          # Sunday is the drift floor: provider-side changes have no commit.
+          if [ "$(date -u +%u)" = "7" ] || git log --since='25 hours ago' --oneline -- $paths | grep -q .; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+            echo "Model-facing code changed in the last day."
+          else
+            echo "run=false" >> "$GITHUB_OUTPUT"
+            echo "No model-facing change in the last day; skipping the real-API suites."
+          fi
+
   e2e:
+    needs: [scope]
     runs-on: >-
       ${{ vars.DSH_CI_FAILOVER_LINUX == 'blacksmith'
           && 'blacksmith-4vcpu-ubuntu-2404' || 'ubuntu-latest' }}
     name: e2e
-    # Run on every trusted event. Skip untrusted PRs (forks + Dependabot) where
-    # the secret is withheld — they would otherwise hard-fail the preflight.
-    if: >-
-      github.event_name != 'pull_request'
-      || !(github.event.pull_request.head.repo.fork || github.event.pull_request.user.login == 'dependabot[bot]')
+    # A skipped scope job leaves the output empty, which runs the suite.
+    if: ${{ always() && needs.scope.outputs.run != 'false' }}
     # Profile e2e files can each own several complete dsh subprocess trees, so
     # four file workers preserve process/PTY headroom. Tests retain 120s/test
     # and retry 2; 45m still bounds retry storms against a slow API.
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v7.0.1
+        with:
+          # The suite labels its runs from the commit history.
+          fetch-depth: 0
 
       - uses: pnpm/action-setup@v5.0.0
 
@@ -104,8 +145,8 @@ jobs:
 
       # Guard against a false green: the e2e suites self-skip when the key is
       # absent, so a missing/misconfigured secret would otherwise pass as
-      # "all skipped". This job only runs on trusted events (the `if:` above
-      # excludes keyless PRs), so the secret MUST be present — fail loudly if not.
+      # "all skipped". This workflow never runs on a pull request, so the secret
+      # MUST be present — fail loudly if not.
       - name: Preflight (require DEEPSEEK_API_KEY)
         env:
           # Repo secret DEEPSEEK_API_KEY_EXTERNAL holds the external-API key;
@@ -142,3 +183,17 @@ jobs:
           DSH_E2E_MAX_WORKERS: 6
           DSH_EXAMPLE_MODE: lib
         run: pnpm run test:e2e
+
+  # Post-merge and manual runs only: pull requests stay keyless and use the
+  # wheel plus SDK suite in ci-python.yml. The nightly schedule follows the same
+  # scope decision as the e2e suite.
+  python-runtime:
+    needs: [scope]
+    if: ${{ always() && needs.scope.outputs.run != 'false' }}
+    name: python runtime / keyed
+    uses: ./.github/workflows/build-exe-for-python-sdk.yml
+    with:
+      targets: node24-linux-x64,node24-win-x64
+      ci: true
+    secrets:
+      DEEPSEEK_API_KEY_EXTERNAL: ${{ secrets.DEEPSEEK_API_KEY_EXTERNAL }}
