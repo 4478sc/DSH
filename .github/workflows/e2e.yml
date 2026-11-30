@@ -74,7 +74,7 @@ jobs:
     outputs:
       run: ${{ steps.decide.outputs.run }}
     steps:
-      - uses: actions/checkout@v7.0.1
+      - uses: actions/checkout@v7
         with:
           # The scope decision reads a day of history.
           fetch-depth: 0
@@ -105,7 +105,7 @@ jobs:
     # and retry 2; 45m still bounds retry storms against a slow API.
     timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v7.0.1
+      - uses: actions/checkout@v7
         with:
           # The suite labels its runs from the commit history.
           fetch-depth: 0
